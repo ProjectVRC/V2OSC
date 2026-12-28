@@ -95,11 +95,13 @@ An avatar ID is `avtr_` and then 1 to 64 hexadecimal digits or dashes.
 
 ## Avatar setup
 
-`controls` and `presets` belong to this avatar only. `order` lists parameters in the order shown. `slots` mixes both kinds of presets into one list: `own` takes the next of the avatar's presets, `shared` the next of the top level `presets`. Whatever `order` or `slots` does not mention comes last. When a list has two controls with the same `param`, only the first counts.
+`controls` and `presets` belong to this avatar only. `order` lists parameters in the order shown. `slots` mixes both kinds of presets into one list: `own` takes the next of the avatar's presets, `shared` the next of the top level `presets`. Whatever `order` or `slots` does not mention comes last, and both are empty until the user moves something. When a list has two controls with the same `param`, only the first counts.
 
 ## VRCFury tags
 
-VRCFury puts tags such as `VF12_` or `VF_a1b2c3d4_` in front of parameter names and may change them with each upload. Look for the exact name first. Otherwise compare names with all leading tags removed (`^(?:VF\d*_|VF_[a-z0-9]{8}_)+`, ignoring case), but only when a single parameter of the avatar matches that way.
+VRCFury puts tags such as `VF12_` or `VF_a1b2c3d4_` in front of parameter names and may change them with each upload. Look for the exact name first. Otherwise compare names with all leading tags removed (`^(?:VF\d+_|VF_[a-z0-9]{8}_)+`, ignoring case), but only when a single parameter of the avatar matches that way. Spare copies wrap the original's name, as `VF34_VF12_Hat` does with `VF12_Hat`: when all matches end with the shortest one, that is the one. `VF_Hat` has no tag, since neither a number nor a code follows.
+
+When two entries of one list fit the same parameter only without their tags, V2OSC uses neither in an avatar's own `controls`, as it can't tell which was meant. Of the entries for all avatars it takes the first by `param`. An entry for all avatars whose parameter is missing then falls back to the only control with the same name and type, but never from a left one to a right one.
 
 ## Rules for readers
 

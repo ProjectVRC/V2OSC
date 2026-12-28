@@ -1,6 +1,6 @@
 //! Changing a setting, and what else has to happen then.
 
-use super::{Effect, Engine};
+use super::{Effect, Engine, State};
 use crate::Result;
 use serde_json::{Value, json};
 use v2osc_core::{model::Settings, text::normalize};
@@ -59,12 +59,15 @@ impl Engine {
             Some(n) if key == "wait" => json!(n.round().clamp(1., 30.) as u8),
             _ => value,
         };
-        let ticket = self.act(|s| {
+        let change = |s: &mut State| {
             let new = with(&s.db.settings, key, &value)?;
-            if new == s.db.settings {
-                return Ok(None);
+            let changes = new != s.db.settings;
+            if changes {
+                s.db().settings = new;
             }
-            s.db().settings = new;
+            Ok::<_, String>(changes)
+        };
+        let then = |s: &mut State| {
             if key == "listening" {
                 s.rival.clear();
             }
@@ -75,12 +78,22 @@ impl Engine {
                 s.sleep();
                 s.effects.extend([Effect::Stop, Effect::Start]);
             }
-            Ok::<_, String>(Some(s.saver.ticket(s.db.clone(), None)))
-        })?;
-        let Some(ticket) = ticket else {
-            return Ok(true);
         };
-        ticket.wait()?;
+        // Pausing or no longer allowing something can't wait for the disk, whatever becomes of it.
+        let changed = if key == "listening" || value == false {
+            let ticket = self.act(|s| {
+                Ok::<_, String>(change(s)?.then(|| {
+                    then(s);
+                    s.saver.ticket(s.db.clone(), None)
+                }))
+            })?;
+            ticket.map(|t| t.wait()).transpose()?.is_some()
+        } else {
+            self.change_then(change, then)?
+        };
+        if !changed {
+            return Ok(true);
+        }
         if key == "use_vrcx" {
             self.database();
         }

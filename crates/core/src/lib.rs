@@ -8,6 +8,7 @@ pub mod matching;
 pub mod model;
 pub mod names;
 pub mod phrases;
+mod places;
 pub mod retry;
 pub mod setup;
 pub mod share;

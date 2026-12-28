@@ -81,9 +81,10 @@ pub trait World: Send + Sync + 'static {
     /// Copies a profile that can't be used, once. Returns the copy's name.
     fn keep_unreadable(&self) -> Result<String>;
 
-    /// The avatars VRChat has files for. `fix` allows repairing the files.
-    fn scan(&self, fix: bool) -> Result<Vec<Avatar>>;
-    fn find_python(&self) -> Result<Option<Value>>;
+    /// The avatars VRChat has files for. `fix` tells whether repairing the next one is allowed.
+    fn scan(&self, fix: &dyn Fn() -> bool) -> Result<Vec<Avatar>>;
+    /// The Python app's settings, and what is wrong with the files that were left out.
+    fn find_python(&self) -> Result<Option<(Value, Vec<String>)>>;
     /// Asks for the Python app's folder.
     fn choose_python(&self) -> Result<Option<Value>>;
     /// Asks where to save a setup. Returns where that was.
@@ -239,8 +240,14 @@ struct State {
     wearing: Option<(String, Instant)>,
     /// What an Automatic rule changed, by rule and address.
     restores: HashMap<String, IndexMap<String, Change>>,
-    /// When each address changed in the last five seconds.
-    recent: HashMap<String, Vec<Instant>>,
+    /// When VRChat told us of this avatar.
+    loaded_at: Option<Instant>,
+    /// The last three times each parameter changed, not counting what we sent.
+    recent: HashMap<String, VecDeque<Instant>>,
+    /// What each parameter was when it last counted as changed.
+    counted: HashMap<String, f64>,
+    /// When we last sent to each parameter.
+    sent_at: HashMap<String, Instant>,
     pick: Option<Pick>,
     reading: Option<Reading>,
     /// Counts what can be undone.
@@ -249,6 +256,7 @@ struct State {
     normal: Option<f64>,
     announcement: Option<(Instant, String)>,
     last_announcement: Option<Instant>,
+    /// When you last said something in the chatbox. Announcements don't count.
     last_chat: Option<Instant>,
 
     python: Option<Profile>,
@@ -382,7 +390,10 @@ impl Engine {
                 expired: None,
                 wearing: None,
                 restores: HashMap::new(),
+                loaded_at: None,
                 recent: HashMap::new(),
+                counted: HashMap::new(),
+                sent_at: HashMap::new(),
                 pick: None,
                 reading: None,
                 sequence: 0,
@@ -476,14 +487,51 @@ impl Engine {
     fn look<T>(&self, f: impl FnOnce(&mut State) -> T) -> T {
         self.enter(false, f)
     }
-    /// `act`, then waits until the change is on the disk.
-    fn change<T>(&self, f: impl FnOnce(&mut State) -> Result<T>) -> Result<T> {
-        let (result, ticket) = self.act(|s| {
-            let result = f(s)?;
-            Ok::<_, String>((result, s.saver.ticket(s.db.clone(), None)))
-        })?;
-        ticket.wait()?;
-        Ok(result)
+    /// Changes the profile, which is used once it is on the disk.
+    fn change<T>(&self, f: impl FnMut(&mut State) -> Result<T>) -> Result<T> {
+        self.change_then(f, |_| {})
+    }
+    /// The same, and `then` runs together with the change. `f` may change only `db`, and runs again
+    /// when something else changed that meanwhile. Nothing waits for the disk but the caller.
+    fn change_then<T>(
+        &self,
+        mut f: impl FnMut(&mut State) -> Result<T>,
+        then: impl FnOnce(&mut State),
+    ) -> Result<T> {
+        let _one = lock(&self.replacing);
+        let mut then = Some(then);
+        loop {
+            let (result, old, new, ticket) = self.look(|s| {
+                let old = s.db.clone();
+                let result = f(s);
+                let new = std::mem::replace(&mut s.db, old.clone());
+                if Arc::ptr_eq(&old, &new) {
+                    return Ok::<_, String>((result?, old, new, None));
+                }
+                s.worn = None;
+                let result = result?;
+                let ticket = s.saver.ticket(new.clone(), None);
+                Ok((result, old, new, Some(ticket)))
+            })?;
+            let Some(ticket) = ticket else {
+                return Ok(result);
+            };
+            ticket.wait()?;
+            let done = self.act(|s| {
+                if !Arc::ptr_eq(&s.db, &old) {
+                    return false;
+                }
+                s.worn = None;
+                s.db = new;
+                if let Some(then) = then.take() {
+                    then(s);
+                }
+                true
+            });
+            if done {
+                return Ok(result);
+            }
+        }
     }
     /// Puts what `make` makes of the profile in its place, once that is on the disk, so that nothing
     /// refused by the disk is used or saved later. `copy` keeps the profile there was. `then` runs

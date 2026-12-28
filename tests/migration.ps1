@@ -101,8 +101,11 @@ try {
     $start.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
     $start.Environment["USERPROFILE"] = $fixture
     $start.Environment["LOCALAPPDATA"] = $local
+    $start.Environment["APPDATA"] = Join-Path $fixture "AppData\Roaming"
     $start.Environment["WEBVIEW2_USER_DATA_FOLDER"] = Join-Path $fixture "webview"
     $start.Environment["V2OSC_OSC_PORT"] = "$port"
+    # Only one V2OSC may run. A name of its own lets this one run beside yours.
+    $start.Environment["V2OSC_TEST_INSTANCE"] = Split-Path -Leaf $fixture
     if ($SyntheticVoice) {
         $sink.Client.ReceiveTimeout = 18000
         $wav = Join-Path $fixture "command.wav"
@@ -131,11 +134,19 @@ try {
         $app.MainWindowHandle -ne 0 -and (Test-Path -LiteralPath $profilePath)
     }
     $settings = (Get-Content -LiteralPath $profilePath -Raw | ConvertFrom-Json).settings
-    if ($settings.wake -ne 'robot' -or $settings.fix_files -or $settings.retryRemote -or !$settings.whisper) { throw "Import failure" }
+    if ($settings.wake -ne 'robot' -or $settings.fix_files -or $settings.skip_welcome -or $settings.retryRemote -or !$settings.whisper) { throw "Import failure" }
     if (!(Get-NetUDPEndpoint -LocalPort ($port+1) -OwningProcess $app.Id -ErrorAction SilentlyContinue)) {
         throw "V2OSC does not own the fixture listener on port $($port+1)"
     }
     $root = [System.Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
+    # The Python app's "Don't show this again" doesn't cover the questions of this edition.
+    Wait-FixtureState "the welcome dialog" {
+        @(Get-FixtureElements | ForEach-Object { $_.Current.Name }) -ccontains "Continue"
+    }
+    Invoke-FixtureButton "Continue"
+    Wait-FixtureState "the closed welcome dialog" {
+        @(Get-FixtureElements | ForEach-Object { $_.Current.Name }) -cnotcontains "Continue"
+    }
     Send-FixturePacket "/avatar/change`0`0,s`0`0avtr_abc`0`0`0`0"
     Send-FixturePacket "/avatar/parameters/Hat`0`0,F`0`0"
     Send-FixturePacket "/avatar/parameters/Top`0`0,T`0`0"

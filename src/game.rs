@@ -6,10 +6,7 @@ use crate::{
 };
 use rosc::OscType;
 use serde_json::Value;
-use std::{
-    sync::{Arc, Mutex},
-    time::{Duration, Instant},
-};
+use std::{sync::Arc, time::Duration};
 use v2osc_core::model::Kind;
 
 const BUTTONS: [&str; 6] = [
@@ -31,14 +28,6 @@ const SWITCHES: [&str; 5] = [
 fn emit(osc: &Osc, addr: &str, args: Vec<OscType>) -> Result<()> {
     osc.transmit(&osc::encode(addr, args)?)
 }
-fn throttle(timer: &Mutex<Option<Instant>>, now: Instant, millis: u64) -> Result<()> {
-    let mut last = osc::lock(timer);
-    if last.is_some_and(|t| now.saturating_duration_since(t) < Duration::from_millis(millis)) {
-        return Err("Wait before repeating this command".into());
-    }
-    *last = Some(now);
-    Ok(())
-}
 /// The button only toggles. Pressed again before VRChat answers, it would toggle straight back.
 pub fn mute_answered(osc: &Osc) -> Result<()> {
     if osc::lock(&osc.live).awaiting.contains_key(MUTE) {
@@ -57,7 +46,6 @@ pub fn game(osc: &Arc<Osc>, addr: &str, value: Value, sound: bool, generation: u
     let arg = match addr {
         "/chatbox/input" => {
             let text = value.as_str().ok_or("Expected text")?;
-            throttle(&osc.last_chat, osc.now(), 1500)?;
             let msg = text
                 .lines()
                 .take(9)

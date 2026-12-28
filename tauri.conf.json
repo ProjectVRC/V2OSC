@@ -37,7 +37,9 @@
     },
     "windows": {
       "nsis": {
-        "compression": "zlib"
+        "compression": "zlib",
+        "installerHooks": "installer/hooks.nsh",
+        "startMenuFolder": "V2OSC Rust edition"
       }
     }
   }

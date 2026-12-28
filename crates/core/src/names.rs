@@ -6,9 +6,11 @@ use crate::{
     text::normalize,
 };
 use indexmap::IndexMap;
+use regex::Regex;
 use std::{
     collections::{HashMap, HashSet},
     hash::Hash,
+    sync::LazyLock,
 };
 
 /// Menus that say nothing about what is in them.
@@ -57,8 +59,85 @@ fn group_by<K: Hash + Eq>(controls: &[Control], key: impl Fn(&Control) -> K) -> 
     groups.into_values().collect()
 }
 
+/// Without Unity's colour tags, also the way VRChat writes them: `-color=#FF0000-`.
+pub(crate) fn untag(text: &str) -> String {
+    static TAG: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"<[^>]*>|-color=#?\w+-|--color-").unwrap());
+    TAG.replace_all(text, "").into_owned()
+}
+/// A parameter's own name for people: `(s-b)ShoulderPadL` is "Shoulder Pad Left".
+pub fn clean(param: &str) -> String {
+    let text = untag(param);
+    let text = text.trim_end_matches('/');
+    clean_path(text.rsplit('/').next().unwrap_or_default())
+}
+/// The same with the menus in front of it.
+pub(crate) fn clean_path(param: &str) -> String {
+    static CREATOR: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^(?:VF\d*_)*(?:\([^)]*\)|[a-zA-Z]:)?").unwrap());
+    let mut prev = ' ';
+    let mut out = String::new();
+    for c in CREATOR.replace(&untag(param), "").chars() {
+        if matches!(c, '\'' | '’') {
+            continue;
+        }
+        if (prev.is_ascii_lowercase() && c.is_ascii_uppercase())
+            || (prev.is_ascii_alphabetic() && c.is_ascii_digit())
+        {
+            out.push(' ')
+        }
+        out.push(if c.is_alphanumeric() || matches!(c, '&' | '+') {
+            c
+        } else {
+            ' '
+        });
+        prev = c;
+    }
+    let mut words = out
+        .split_whitespace()
+        .map(|s| {
+            let mut c = s.chars();
+            c.next()
+                .map(|c| c.to_uppercase().to_string())
+                .unwrap_or_default()
+                + &c.as_str().to_lowercase()
+        })
+        .collect::<Vec<_>>();
+    if words.len() > 1
+        && let Some(last) = words.last_mut()
+    {
+        match last.as_str() {
+            "L" => *last = "Left".into(),
+            "R" => *last = "Right".into(),
+            _ => {}
+        }
+    }
+    let name = words.join(" ");
+    match name.as_str() {
+        "C Eyes" => "Eye Color".into(),
+        "Furcoat" => "Fur Coat".into(),
+        "Physbones" => "Phys Bones".into(),
+        "Sps Plug" => "Plug".into(),
+        _ => name,
+    }
+}
+
 /// `menus` holds the user's names for menus, by the menu's own name.
 pub fn defaults(avatar: &Avatar, menus: &IndexMap<String, String>) -> Vec<Control> {
+    named(avatar, menus).0
+}
+/// What earlier versions called a control, to know an automatic name in what they saved.
+pub(crate) struct Earlier {
+    /// Before the menus were used to tell names apart.
+    pub plain: String,
+    /// Before "Enabled" and the like were left out.
+    pub long: Option<String>,
+}
+/// The automatic names, with the earlier ones of each control.
+pub(crate) fn named(
+    avatar: &Avatar,
+    menus: &IndexMap<String, String>,
+) -> (Vec<Control>, Vec<Earlier>) {
     let mut controls = avatar.controls.clone();
     let same = |c: &Control| (menu(c).to_owned(), short(&c.name).to_lowercase());
     for group in group_by(&controls, same) {
@@ -71,6 +150,21 @@ pub fn defaults(avatar: &Avatar, menus: &IndexMap<String, String>) -> Vec<Contro
             c.name = base;
         }
     }
+    let mut times: HashMap<(String, String), usize> = HashMap::new();
+    let pairs = controls.iter().zip(&avatar.controls);
+    let earlier = pairs.map(|(c, first)| {
+        let same = (menu(c).to_owned(), c.name.to_lowercase());
+        let nth = times.entry(same).or_default();
+        *nth += 1;
+        Earlier {
+            plain: match *nth {
+                1 => c.name.clone(),
+                n => format!("{} {n}", c.name),
+            },
+            long: (c.name != first.name).then(|| first.name.clone()),
+        }
+    });
+    let earlier = earlier.collect();
     for c in &mut controls {
         c.menu_was = c.menu.clone();
         if let Some(name) = menus.get(menu(c)).filter(|name| !name.is_empty()) {
@@ -136,7 +230,7 @@ pub fn defaults(avatar: &Avatar, menus: &IndexMap<String, String>) -> Vec<Contro
             controls[i].auto = Some(true);
         }
     }
-    controls
+    (controls, earlier)
 }
 
 /// The rows of the editor with their automatic names again, in the user's order. Controls the user
@@ -173,6 +267,21 @@ mod tests {
             let controls = defaults(&read(&case["avatar"]), &read(&case["menus"]));
             same(controls, &case["result"], &format!("case {i}"));
         }
+    }
+
+    #[test]
+    fn a_parameter_reads_as_its_own_name() {
+        for (param, name) in [
+            ("(s-b)ShoulderPadL", "Shoulder Pad Left"),
+            ("Toggle/TOP Menu/Mini Dress", "Mini Dress"),
+            ("(s-b)FaceMask", "Face Mask"),
+            ("Top2", "Top 2"),
+            ("VF_Hat", "Hat"),
+            ("<b>Hat</b>", "Hat"),
+        ] {
+            assert_eq!(clean(param), name);
+        }
+        assert_eq!(clean_path("VF1_Left/GloveL"), "Left Glove Left");
     }
 
     #[test]

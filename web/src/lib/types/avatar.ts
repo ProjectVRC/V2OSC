@@ -37,6 +37,7 @@ export interface Control extends Omit<Partial<Parameter>, 'param'> {
   /** The name follows the avatar's file. */
   auto?: boolean;
   chosen?: boolean;
+  /** The parameter it is set for all avatars under, which can have another tag. Send it back. */
   source?: string;
   /** Other parameters that change along with it, as saved. */
   extra?: string[];
@@ -73,12 +74,17 @@ export interface EditorData {
   presets: Preset[];
 }
 
+/** A row as the page was given it. */
+export type ShownRow = Pick<Control, 'param' | 'name' | 'source'>;
+
 /** What a save has to know besides the rows themselves. */
 export interface SaveActions {
   dragged?: boolean;
   presets_dragged?: boolean;
   /** Shared controls you deleted, which go from every avatar. */
   deleted?: string[];
+  /** The rows you started from, so what changed since isn't undone by an older page. */
+  shown?: ShownRow[];
 }
 
 /** A row on the Avatars page. Dates are ISO text, or "" when unknown. */

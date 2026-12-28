@@ -30,15 +30,9 @@ enum Action {
 }
 
 impl State {
-    /// None when it isn't a command. An error when it could be more than one.
-    fn resolve(&self, worn: &Worn, cmd: &str) -> Result<Option<Action>> {
-        if cmd == "undo" {
-            return Ok(Some(Action::Undo));
-        }
-        if cmd == "switch back" {
-            let previous = self.db.previous.clone().unwrap_or_default();
-            return Ok(Some(Action::Wear(previous)));
-        }
+    /// What it means among your own names, one entry for each thing. An error for one that can't
+    /// be done yet.
+    fn own(&self, worn: &Worn, cmd: &str) -> Vec<Result<Action>> {
         let mut choices = vec![];
         if let Some(name) = cmd
             .strip_prefix("wear ")
@@ -48,11 +42,11 @@ impl State {
                 .wear
                 .iter()
                 .filter(|(_, names)| names.iter().any(|n| n == name));
-            choices.extend(named.map(|(id, _)| Action::Wear(id.clone())));
+            choices.extend(named.map(|(id, _)| Ok(Action::Wear(id.clone()))));
         }
         for (i, names) in worn.presets.iter().enumerate() {
             if names.iter().any(|n| n == cmd) {
-                choices.push(Action::Preset(i));
+                choices.push(Ok(Action::Preset(i)));
             }
         }
         for (i, names) in &worn.controls {
@@ -63,16 +57,46 @@ impl State {
             for name in names.iter().filter(|n| cmd.contains(n.as_str())) {
                 let current = setup::shown(c, self.values.get(address));
                 if let Ok(value) = match_control(cmd, name, kind, current.as_ref()) {
-                    choices.push(Action::Control(*i, value));
+                    choices.push(Ok(Action::Control(*i, value)));
+                    break;
+                }
+                if cmd == name && kind != Kind::Float && current.is_none() {
+                    let name = &c.name;
+                    let error = format!("Can't flip {name} yet: say \"on\" or \"off\" once");
+                    choices.push(Err(error));
                     break;
                 }
             }
         }
+        choices
+    }
+    /// None when it isn't a command. An error when it could be more than one.
+    fn resolve(&self, worn: &Worn, cmd: &str) -> Result<Option<Action>> {
+        if cmd == "undo" {
+            return Ok(Some(Action::Undo));
+        }
+        let back = self.db.previous.clone().filter(|id| !id.is_empty());
+        if cmd == "switch back"
+            && let Some(id) = back
+        {
+            return Ok(Some(Action::Wear(id)));
+        }
+        let mut choices = self.own(worn, cmd);
         if choices.len() > 1 {
             return Err("Ambiguous command".into());
         }
         if let Some(choice) = choices.pop() {
-            return Ok(Some(choice));
+            return choice.map(Some);
+        }
+        if self.db.settings.mode == Mode::Stay {
+            // A preset "computer unmute", said while awake, would also read as "unmute".
+            let full = format!("{} {cmd}", normalize(&self.db.settings.wake));
+            if !self.own(worn, &full).is_empty() {
+                return Err("Ambiguous command".into());
+            }
+        }
+        if cmd == "switch back" {
+            return Err("No avatar to switch back to".into());
         }
         if actions::lookup(cmd).is_some_and(|found| self.group(&found.group)) {
             return Ok(Some(Action::Game));

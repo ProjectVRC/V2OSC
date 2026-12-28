@@ -28,6 +28,14 @@ use tauri::webview::PageLoadEvent;
 type Result<T> = std::result::Result<T, String>;
 
 fn main() {
+    // Before anything reads the profile or opens a port.
+    if !rivals::only_copy() {
+        rfd::MessageDialog::new()
+            .set_title("V2OSC")
+            .set_description("V2OSC is already open.")
+            .show();
+        return;
+    }
     let osc = Arc::new(osc::Osc::vrchat());
     osc::listen(osc.clone());
     if osc::port(false).1 == 9000 {

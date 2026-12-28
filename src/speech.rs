@@ -59,11 +59,14 @@ pub fn settings() -> Value {
     json!({"stt":display(false),"tts":display(true),"localWhisper":crate::whisper::available(),"vrcxd":crate::vrcxd::display()})
 }
 fn request(url: Url, token: String) -> Result<reqwest::RequestBuilder> {
-    let client = Client::builder()
+    let mut client = Client::builder()
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(30))
-        .build()
-        .map_err(|e| e.to_string())?;
+        .timeout(Duration::from_secs(30));
+    if url.scheme() == "http" {
+        // A proxy would carry your voice and the token off this PC in the clear.
+        client = client.no_proxy();
+    }
+    let client = client.build().map_err(|e| e.to_string())?;
     let req = client.post(url);
     Ok(if token.is_empty() {
         req
@@ -174,7 +177,11 @@ mod tests {
             let mut child = std::process::Command::new(env::current_exe().unwrap());
             child
                 .args(["--exact", "speech::tests::rest_contracts"])
-                .env("V2OSC_MOCK_CHILD", "1");
+                .env("V2OSC_MOCK_CHILD", "1")
+                // Nothing listens here, so a request that goes to the proxy never arrives.
+                .env("HTTP_PROXY", "http://127.0.0.1:9")
+                .env_remove("ALL_PROXY")
+                .env_remove("NO_PROXY");
             for key in ["STT", "TTS"] {
                 child
                     .env(format!("V2OSC_{key}_API"), api)

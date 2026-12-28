@@ -13,8 +13,40 @@ const KNOWN: [(&str, &str); 2] = [
     ("V2OSC.exe", "Another V2OSC"),
 ];
 
+/// The Python edition's own name for it, so that the two don't run together either.
+const INSTANCE: &str = "V2OSC-single-instance";
+
 /// Windows closes the handle when this process ends in any way, so a crash releases the claim.
 static HELD: Mutex<Option<system::Claim>> = Mutex::new(None);
+/// Kept until this process ends.
+static ONLY: Mutex<Option<system::Claim>> = Mutex::new(None);
+
+/// Whether this is the only V2OSC of the user. Two would write over each other's settings and
+/// answer the same avatar.
+pub fn only_copy() -> bool {
+    let test = std::env::var("V2OSC_TEST_INSTANCE").unwrap_or_default();
+    let mut held = ONLY.lock().unwrap_or_else(|e| e.into_inner());
+    alone(&mut held, &instance(&test))
+}
+/// tests/migration.ps1 runs beside the user's own V2OSC, with a profile and ports of its own.
+fn instance(test: &str) -> String {
+    if test.is_empty() {
+        INSTANCE.into()
+    } else {
+        format!("{INSTANCE}-test-{test}")
+    }
+}
+fn alone(held: &mut Option<system::Claim>, name: &str) -> bool {
+    match system::claim(name) {
+        Ok(None) => false,
+        Ok(taken) => {
+            *held = taken;
+            true
+        }
+        // Better two than none.
+        Err(()) => true,
+    }
+}
 
 /// Takes or keeps the claim while listening and gives it up otherwise. Names the program that
 /// should have the voice commands instead, in which case the claim is not held. With `anyway`
@@ -428,6 +460,19 @@ mod tests {
                 None
             );
             assert!(second.is_none(), "an override does not take it from others");
+        }
+        #[test]
+        fn only_one_copy_runs_unless_its_name_differs() {
+            let name = |copy: &str| instance(&format!("{copy}-{}", std::process::id()));
+            let (name, other) = (name("copy"), name("other"));
+            assert_eq!(instance(""), "V2OSC-single-instance");
+            assert!(name.starts_with("V2OSC-single-instance-test-"));
+            let (mut first, mut second) = (None, None);
+            assert!(alone(&mut first, &name));
+            assert!(!alone(&mut second, &name));
+            assert!(alone(&mut second, &other));
+            drop(first.take());
+            assert!(alone(&mut first, &name), "the name is free again");
         }
         #[test]
         fn a_failing_claim_does_not_stop_listening() {

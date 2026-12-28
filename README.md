@@ -3,7 +3,7 @@
 [![CI](https://github.com/ProjectVRC/V2OSC/actions/workflows/ci.yml/badge.svg)](https://github.com/ProjectVRC/V2OSC/actions/workflows/ci.yml)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
-Windows desktop app for VRChat, built with Rust and Tauri 2. It includes the avatar editor, presets, game actions, chatbox, automatic rules and voice controls. It replaces the Python app, whose last source is in [the repository's history](https://github.com/ProjectVRC/V2OSC/tree/a54f4c9). If you still have that installed, run one at a time because they listen on the same OSC port.
+Windows desktop app for VRChat, built with Rust and Tauri 2. It includes the avatar editor, presets, game actions, chatbox, automatic rules and voice controls. It replaces the Python app, whose last source is in [the repository's history](https://github.com/ProjectVRC/V2OSC/tree/a54f4c9). You can keep that installed. Only one of the two can be open at a time.
 
 ## Run the app
 
@@ -21,7 +21,7 @@ Install Rust with the MSVC toolchain, Visual Studio C++ build tools, CMake, LLVM
 - The microphone starts paused. Press Resume for continuous listening. Vosk listens locally in quarter-second chunks and detects phrase boundaries. Enable Whisper in Audio to retry unclear commands after a recognized wake word. This keeps up to ten seconds of audio in memory and loads the English model on first use. Set V2OSC_WHISPER_MODEL to override the model file path. Use Audio to select devices, chimes, volume, wake word, and whether the app stays awake between commands. Pause releases the microphone.
 - Edit toggles lets you rename controls and menus, add aliases, use the in-game picker, and link additional parameters. Save commits the editor and preset changes together. Presets can capture known current values, include multiple typed changes and apply across avatars. Say “Computer, undo” to restore known previous values.
 - VRChat controls the camera, size, mute, safe mode and optional movement commands. Configure “Computer, say …” shortcuts and announcements in Chatbox. Automatic can run presets on AFK, seated and mute transitions, even while listening is paused.
-- Permissions controls read-only VRCX database access, VRChat thumbnail downloads and optional colour-coded OSC file repairs. Originals are saved in `%LOCALAPPDATA%\V2OSC-Rust\backups`. Switch avatars after a repair so VRChat reloads the edited file.
+- Permissions controls read-only VRCX database access, VRChat thumbnail downloads and optional colour-coded OSC file repairs. Originals are saved in `%LOCALAPPDATA%\V2OSC-Rust\backups`, in a folder for each VRChat account. Switch avatars after a repair so VRChat reloads the edited file.
 - V2OSC finds VRCX's database by itself, including a moved one. You can choose another file on Permissions. It is checked before it is saved. V2OSC opens it read-only, also while VRCX is running.
 - Permissions → Presets and names exports presets, control names and avatar voice names to one JSON file you can share or keep as a backup. Settings, chat messages and Automatic rules stay out. Importing shows what is new, keeps yours unless you choose Replace matching, and first saves `%LOCALAPPDATA%\V2OSC-Rust\before-setup-import-*.json`. See [the format](docs/portable-format.md).
 - Only one program should take voice commands, or each toggle flips twice. If VRCXD's PC agent or another V2OSC is already listening, Resume says so and stays paused. “Listen anyway” overrides this until you close V2OSC. V2OSC also pauses if one starts later. Other programs can join in through [the voice claim](docs/voice-owner.md).
@@ -29,9 +29,9 @@ Install Rust with the MSVC toolchain, Visual Studio C++ build tools, CMake, LLVM
 
 ## Import a Python profile
 
-When no Rust profile exists, V2OSC first checks `%LOCALAPPDATA%\V2OSC` for the installed Python app's data. Development builds also check the `data` directory here, where the Python app kept its settings when run from source. The first recognized profile is copied once.
+When no Rust profile exists, V2OSC first checks `%LOCALAPPDATA%\V2OSC` for the installed Python app's data. Development builds also check the `data` directory here, where the Python app kept its settings when run from source. The first recognized profile is copied once. A damaged file is skipped and the rest is imported.
 
-For another location or an existing Rust profile, open **Permissions → Import Python settings**, select the data folder containing `settings.json` and the `avatars` directory, then confirm. This replaces the Rust profile and reloads the app. Save outstanding edits first. A copy of the previous profile is kept as `%LOCALAPPDATA%\V2OSC-Rust\before-import-*.json`. To restore it, close V2OSC and copy that backup over `profile.json`.
+For another location or an existing Rust profile, open **Permissions → Import Python settings**, select the data folder containing `settings.json` and the `avatars` directory, then confirm. This replaces the Rust profile and reloads the app. It stops at a damaged file and names it. Save outstanding edits first. A copy of the previous profile is kept as `%LOCALAPPDATA%\V2OSC-Rust\before-import-*.json`. To restore it, close V2OSC and copy that backup over `profile.json`.
 
 The importer reads the wake word, listening mode, devices, sounds, appearance, avatar aliases, control and menu renames, linked parameters, local and shared presets, order, chat, announcements, game groups and automatic actions. Imported automation can run while the microphone is paused. Review the Automatic and Chatbox pages before connecting to VRChat.
 
@@ -113,9 +113,9 @@ node scripts/check-private.mjs
 
 Only share programs built this way. A plain `cargo build --release` has your home folder's path in it.
 
-The offline installer appears under `target/release/bundle/nsis/`. The two optional speech tests need the native runtime and Windows speech synthesis. Plain `cargo test --locked` skips those tests. For local OSC fixtures, set `V2OSC_OSC_PORT` to a non-default destination such as 29120. The listener uses the next port and OSCQuery polling is disabled for that run.
+The offline installer appears under `target/release/bundle/nsis/`. It installs into `%LOCALAPPDATA%\Programs\V2OSC-Rust` and leaves the Python app and its settings alone. Uninstalling keeps your settings unless you tick "Delete the application data", which deletes `%LOCALAPPDATA%\V2OSC-Rust` with the backups in it. The two optional speech tests need the native runtime and Windows speech synthesis. Plain `cargo test --locked` skips those tests. For local OSC fixtures, set `V2OSC_OSC_PORT` to a non-default destination such as 29120. The listener uses the next port and OSCQuery polling is disabled for that run.
 
-The Windows migration smoke test runs the release executable with a temporary Python profile, isolated WebView2 storage and a private loopback port pair. It waits for the editor to show the imported control and each OSC state change, checks the exact Send and Undo packets, and reports packet timing and source ports on failure. The `-SyntheticVoice` run feeds a spoken “robot cap on” through a WAV file that stands in for the microphone and checks the same packets without typing the command.
+The Windows migration smoke test runs the release executable with a temporary Python profile, isolated WebView2 storage and a private loopback port pair. It waits for the editor to show the imported control and each OSC state change, checks the exact Send and Undo packets, and reports packet timing and source ports on failure. The `-SyntheticVoice` run feeds a spoken “robot cap on” through a WAV file that stands in for the microphone and checks the same packets without typing the command. Both can run while your own V2OSC is open.
 
 ## Differences from Python 2.11
 

@@ -8,13 +8,26 @@ use std::{
 };
 use v2osc_core::actions;
 
-fn read(dir: &Path, name: &str) -> Result<Value> {
-    let file = dir.join(name);
-    match fs::read_to_string(&file) {
-        Ok(raw) => serde_json::from_str(raw.trim_start_matches('\u{feff}'))
-            .map_err(|e| format!("{name}: {e}")),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Value::Null),
-        Err(e) => Err(format!("{name}: {e}")),
+/// The Python app's folder.
+struct Folder<'a> {
+    dir: &'a Path,
+    /// What is wrong with the files that can't be used. The rest is still worth importing.
+    damaged: Vec<String>,
+}
+impl Folder<'_> {
+    /// Null when the file is missing or damaged. A file that can't be read just now is an error, so
+    /// that the next start tries again.
+    fn read(&mut self, name: &str) -> Result<Value> {
+        let raw = match fs::read(self.dir.join(name)) {
+            Ok(raw) => raw,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Value::Null),
+            Err(e) => return Err(format!("{name}: {e}")),
+        };
+        let raw = raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&raw);
+        Ok(serde_json::from_slice(raw).unwrap_or_else(|e| {
+            self.damaged.push(format!("{name}: {e}"));
+            Value::Null
+        }))
     }
 }
 fn rows(v: &Value) -> impl Iterator<Item = &Value> {
@@ -83,8 +96,9 @@ fn presets(v: &Value, global: bool) -> Vec<Value> {
     }
     presets
 }
-fn convert(dir: &Path) -> Result<Option<Value>> {
-    let old = read(dir, "settings.json")?;
+fn convert(from: &mut Folder) -> Result<Option<Value>> {
+    let dir = from.dir;
+    let old = from.read("settings.json")?;
     let recognizable = [
         "wake",
         "listening",
@@ -113,11 +127,11 @@ fn convert(dir: &Path) -> Result<Option<Value>> {
             settings[k] = json!(s)
         }
     }
+    // skip_welcome stays behind. That dialog asks for the permissions, which aren't imported either.
     for k in [
         "forever",
         "stay_commands",
         "whisper",
-        "skip_welcome",
         "sound_heard",
         "sound_done",
         "sound_asleep",
@@ -147,7 +161,7 @@ fn convert(dir: &Path) -> Result<Option<Value>> {
         ("renames.json", "renames"),
         ("voice_names.json", "aliases"),
     ] {
-        if let Some(map) = read(dir, file)?.as_object() {
+        if let Some(map) = from.read(file)?.as_object() {
             for (k, v) in map {
                 if key == "aliases" && v.is_array() {
                     result[key][k] = json!(strings(v).join(", "))
@@ -157,8 +171,8 @@ fn convert(dir: &Path) -> Result<Option<Value>> {
             }
         }
     }
-    result["shared"] = json!(controls(&read(dir, "global_controls.json")?, true));
-    result["presets"] = json!(presets(&read(dir, "global_presets.json")?, true));
+    result["shared"] = json!(controls(&from.read("global_controls.json")?, true));
+    result["presets"] = json!(presets(&from.read("global_presets.json")?, true));
     let folder = dir.join("avatars");
     if folder.is_dir() {
         for entry in fs::read_dir(&folder).map_err(|e| e.to_string())? {
@@ -173,7 +187,7 @@ fn convert(dir: &Path) -> Result<Option<Value>> {
             else {
                 continue;
             };
-            let a = read(&folder, &format!("{id}.json"))?;
+            let a = from.read(&format!("avatars/{id}.json"))?;
             if !a.is_object() {
                 continue;
             }
@@ -184,9 +198,9 @@ fn convert(dir: &Path) -> Result<Option<Value>> {
     // Older builds keyed carried names by the final label. Only transfer one
     // when the saved avatar rows identify a single unambiguous parameter.
     if !dir.join("renames.json").exists()
-        && let Some(labels) = read(dir, "labels.json")?.as_object()
+        && let Some(labels) = from.read("labels.json")?.as_object()
     {
-        let prefix = regex::Regex::new(r"^(?:VF[0-9]*_|VF_[A-Za-z0-9]{8}_)+").unwrap();
+        let prefix = regex::Regex::new(r"^(?:VF[0-9]+_|VF_[A-Za-z0-9]{8}_)+").unwrap();
         let mut matches: HashMap<String, std::collections::HashSet<String>> = HashMap::new();
         for setup in result["setups"].as_object().unwrap().values() {
             for c in rows(&setup["controls"]) {
@@ -206,7 +220,7 @@ fn convert(dir: &Path) -> Result<Option<Value>> {
             }
         }
     }
-    let extras = read(dir, "extras.json")?;
+    let extras = from.read("extras.json")?;
     if !recognizable
         && !extras.is_object()
         && ["aliases", "menus", "renames", "setups"]
@@ -250,12 +264,32 @@ pub fn choose(dialog: rfd::FileDialog) -> Result<Option<Value>> {
     let Some(dir) = dialog.pick_folder() else {
         return Ok(None);
     };
-    convert(&dir)?
-        .map(Some)
-        .ok_or("No Python V2OSC settings in this folder".into())
+    chosen(&dir).map(Some)
 }
-/// The settings of an installed Python app, or of one run from source.
-pub fn find() -> Result<Option<Value>> {
+/// All of it or nothing: this replaces settings that work.
+fn chosen(dir: &Path) -> Result<Value> {
+    let damaged = vec![];
+    let mut from = Folder { dir, damaged };
+    let profile = convert(&mut from)?;
+    if !from.damaged.is_empty() {
+        return Err(from.damaged.join(", "));
+    }
+    profile.ok_or("No Python V2OSC settings in this folder".into())
+}
+/// What can be read of it, for a first start, and what is wrong with the rest. An error when damage
+/// is all there is.
+fn automatic(dir: &Path) -> Result<Option<(Value, Vec<String>)>> {
+    let damaged = vec![];
+    let mut from = Folder { dir, damaged };
+    let profile = convert(&mut from)?;
+    if profile.is_none() && !from.damaged.is_empty() {
+        return Err(from.damaged.join(", "));
+    }
+    Ok(profile.map(|profile| (profile, from.damaged)))
+}
+/// The settings of an installed Python app, or of one run from source, and what is wrong with the
+/// files that were left out.
+pub fn find() -> Result<Option<(Value, Vec<String>)>> {
     let mut dirs = vec![];
     if let Some(root) = std::env::var_os("LOCALAPPDATA") {
         dirs.push(PathBuf::from(root).join("V2OSC"))
@@ -277,9 +311,9 @@ pub fn find() -> Result<Option<Value>> {
     }
     for dir in dirs {
         if dir.is_dir()
-            && let Some(profile) = convert(&dir)?
+            && let Some(found) = automatic(&dir)?
         {
-            return Ok(Some(profile));
+            return Ok(Some(found));
         }
     }
     Ok(None)
@@ -288,12 +322,13 @@ pub fn find() -> Result<Option<Value>> {
 fn python_format() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
-    assert!(convert(root).unwrap().is_none());
+    assert!(automatic(root).unwrap().is_none());
+    assert!(chosen(root).is_err());
     fs::create_dir(root.join("avatars")).unwrap();
     for (file, content) in [
         (
             "settings.json",
-            json!({"wake":"robot","volume":101,"whisper":true,"fix_files":true,"listening":true}),
+            json!({"wake":"robot","volume":101,"whisper":true,"fix_files":true,"listening":true,"skip_welcome":true}),
         ),
         ("voice_names.json", json!({"avtr_a":["fox","blue"]})),
         (
@@ -311,17 +346,32 @@ fn python_format() {
     ] {
         fs::write(root.join(file), content.to_string()).unwrap()
     }
-    let v = convert(root).unwrap().unwrap();
+    let (v, damaged) = automatic(root).unwrap().unwrap();
+    assert!(damaged.is_empty());
     assert_eq!(
         v["settings"],
-        json!({"wake":"robot","volume":100,"whisper":true})
+        json!({"wake":"robot","volume":100,"whisper":true}),
+        "the permissions and the dialog that asks for them start anew"
     );
     assert_eq!(v["aliases"]["avtr_a"], "fox, blue");
     assert_eq!(v["setups"]["avtr_a"]["controls"][0]["extra"][0], "Coat");
     assert_eq!(v["presets"][0]["steps"][0]["value"], 2);
     assert_eq!(v["game"]["auto"]["afk"]["start"], "Dress");
     assert_eq!(v["game"]["chat"][0]["text"], "Hello");
-    assert_eq!(v, convert(root).unwrap().unwrap());
+    assert_eq!(v, chosen(root).unwrap());
+    // Every damaged file costs only what was in it, also one that isn't text.
     fs::write(root.join("menus.json"), "{").unwrap();
-    assert!(convert(root).is_err());
+    fs::write(root.join("avatars/avtr_b.json"), b"\xff\0").unwrap();
+    let (same, damaged) = automatic(root).unwrap().unwrap();
+    assert_eq!(same, v);
+    let error = chosen(root).unwrap_err();
+    assert_eq!((damaged.len(), damaged.join(", ")), (2, error.clone()));
+    assert!(error.contains("menus.json: ") && error.contains("avatars/avtr_b.json: "));
+    fs::write(root.join("settings.json"), "").unwrap();
+    let (rest, _) = automatic(root).unwrap().unwrap();
+    assert_eq!(rest["settings"], json!({}));
+    assert_eq!(rest["setups"], v["setups"]);
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("settings.json"), "{").unwrap();
+    assert!(automatic(tmp.path()).unwrap_err().contains("settings.json"));
 }

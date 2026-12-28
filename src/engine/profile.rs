@@ -45,22 +45,25 @@ pub fn first(world: &dyn World, saver: &Saver, providers: &Providers) -> (Profil
         }
     };
     let import = || {
-        let Some(value) = world.find_python()? else {
+        let Some((value, damaged)) = world.find_python()? else {
             return Ok(None);
         };
         let profile = read(value).ok_or("Invalid import")?;
         let bytes = serde_json::to_vec(&profile).map_err(|e| e.to_string())?;
         world.save(&bytes)?;
-        Ok::<_, String>(Some(profile))
+        let mut notice =
+            "Imported Python settings. Review permissions and audio before resuming.".to_owned();
+        if !damaged.is_empty() {
+            notice += " Left out, because it is damaged: ";
+            notice += &damaged.join(", ");
+        }
+        Ok::<_, String>(Some((profile, notice)))
     };
     let loaded = world.load().map(|found| found.map(read));
     let (mut profile, notice) = match loaded {
         Ok(Some(Some(profile))) => (profile, String::new()),
         Ok(None) => match import() {
-            Ok(Some(profile)) => (
-                profile,
-                "Imported Python settings. Review permissions and audio before resuming.".into(),
-            ),
+            Ok(Some(imported)) => imported,
             Ok(None) => (Profile::default(), String::new()),
             Err(e) => (Profile::default(), format!("Python import failed. {e}")),
         },

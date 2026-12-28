@@ -62,6 +62,8 @@ pub struct Live {
     pub changed: indexmap::IndexSet<String>,
     /// Automatic rules that VRChat started or ended since then, in order.
     pub flips: Vec<(&'static str, bool)>,
+    /// What each parameter changed from and to since then, in order, for picking in game.
+    pub moves: Vec<(String, Option<Value>, Value)>,
 }
 impl Live {
     /// VRChat has been heard, so what is sent now has someone to reach.
@@ -94,6 +96,10 @@ impl Live {
             {
                 self.flips.push((key, truthy(&value)));
             }
+            if addr.starts_with("/avatar/parameters/") {
+                let previous = previous.cloned();
+                self.moves.push((addr.clone(), previous, value.clone()));
+            }
             self.changed.shift_remove(&addr);
             self.changed.insert(addr.clone());
         }
@@ -109,6 +115,7 @@ impl Live {
         self.awaiting.retain(|address, _| address == MUTE);
         self.changed.clear();
         self.flips.clear();
+        self.moves.clear();
         self.generation += 1;
     }
     pub fn receive(&mut self, packet: OscPacket) {
@@ -215,8 +222,6 @@ type Out = Box<dyn Fn(&[u8]) -> Result<()> + Send + Sync>;
 pub struct Osc {
     pub live: Mutex<Live>,
     pub bell: Bell,
-    /// When the chatbox was last used. VRChat ignores it when it's too often.
-    pub last_chat: Mutex<Option<Instant>>,
     clock: Clock,
     out: Out,
 }
@@ -225,7 +230,6 @@ impl Osc {
         Osc {
             live: Mutex::default(),
             bell: Bell::default(),
-            last_chat: Mutex::default(),
             clock,
             out,
         }

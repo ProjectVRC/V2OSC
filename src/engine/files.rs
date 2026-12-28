@@ -83,8 +83,8 @@ impl Engine {
     /// Reads VRChat's files again.
     pub fn scan(&self) {
         let _one = lock(&self.scanning);
-        let fix = self.look(|s| s.db.settings.fix_files);
-        let result = self.world.scan(fix);
+        let fix = || self.look(|s| s.db.settings.fix_files);
+        let result = self.world.scan(&fix);
         self.act(|s| match result {
             Ok(avatars) => s.set_avatars(avatars),
             Err(e) => s.error(&e),
@@ -227,7 +227,7 @@ impl Engine {
     /// Early versions kept voice names in the browser. Those in the profile stay.
     pub fn adopt_aliases(&self, aliases: indexmap::IndexMap<String, String>) -> Result<()> {
         self.change(|s| {
-            for (id, names) in aliases {
+            for (id, names) in aliases.clone() {
                 s.db().aliases.entry(id).or_insert(names);
             }
             Ok(())

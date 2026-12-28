@@ -3,7 +3,7 @@
 
 use crate::{
     model::{Avatar, Control, Kind, Preset, Profile},
-    setup::{active, editor, enabled_presets, key_of},
+    setup::{active, editor, enabled_presets, key_of, renamed},
     text::{normalize, words},
 };
 use indexmap::IndexMap;
@@ -336,11 +336,18 @@ pub(crate) fn worn_view(avatar: &Avatar, db: &Profile) -> View {
 /// `scanned` set, the editor names the automatic ones. Without an ID, what every avatar shares.
 pub(crate) fn saved_view(db: &Profile, id: &str, scanned: bool) -> View {
     let setup = db.setups.get(id).filter(|_| !id.is_empty());
-    let shared: IndexMap<String, &Control> =
-        db.shared.iter().map(|c| (key_of(&c.param), c)).collect();
+    // The same parameter before the same one under another tag, as the editor does.
+    let mut shared: HashMap<String, &Control> = HashMap::new();
+    for c in &db.shared {
+        shared.entry(key_of(&c.param)).or_insert(c);
+    }
+    let shared_for = |row: &Control, key: &str| {
+        let exact = db.shared.iter().find(|c| c.param == row.param);
+        exact.or_else(|| shared.get(key).copied())
+    };
     let rows: Vec<&Control> = match setup {
         Some(setup) => setup.controls.iter().collect(),
-        None if id.is_empty() => shared.values().copied().collect(),
+        None if id.is_empty() => db.shared.iter().collect(),
         None => Vec::new(),
     };
     let filled = |s: &Option<String>| s.clone().filter(|s| !s.is_empty());
@@ -348,10 +355,17 @@ pub(crate) fn saved_view(db: &Profile, id: &str, scanned: bool) -> View {
         .into_iter()
         .map(|row| {
             let key = key_of(&row.param);
-            let mut c = shared.get(&key).copied().unwrap_or(row).clone();
+            let mut c = shared_for(row, &key).unwrap_or(row).clone();
             c.param = row.param.clone();
+            // An automatic name stays each avatar's own.
+            if c.auto == Some(true) {
+                c.name.clone_from(&row.name);
+            }
             let auto = c.auto == Some(true);
-            if auto && let Some(name) = db.renames.get(&key).filter(|n| !n.is_empty()) {
+            if auto
+                && row.auto == Some(true)
+                && let Some(name) = renamed(db, &key, &row.param)
+            {
                 c.name = name.clone();
             }
             let menu = filled(&c.menu_was)

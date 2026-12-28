@@ -54,10 +54,10 @@ impl World for Pc {
     fn keep_unreadable(&self) -> Result<String> {
         store::keep_unreadable()
     }
-    fn scan(&self, fix: bool) -> Result<Vec<Avatar>> {
+    fn scan(&self, fix: &dyn Fn() -> bool) -> Result<Vec<Avatar>> {
         scan::avatars(fix)
     }
-    fn find_python(&self) -> Result<Option<Value>> {
+    fn find_python(&self) -> Result<Option<(Value, Vec<String>)>> {
         legacy::find()
     }
     fn choose_python(&self) -> Result<Option<Value>> {

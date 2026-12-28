@@ -6,7 +6,7 @@ use crate::{
     audio::Sound,
     controls::{self, Change, Track},
     game,
-    osc::{lock, truthy},
+    osc::{equal, lock, truthy},
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -15,7 +15,6 @@ use v2osc_core::{
     actions,
     model::{ChatRow, Kind, Step},
     setup,
-    text::normalize,
 };
 
 pub type Extras = HashMap<String, Vec<String>>;
@@ -34,6 +33,15 @@ pub fn step(param: &str, value: Value) -> Step {
         source: None,
         other: Default::default(),
     }
+}
+
+const CHATBOX: &str = "/chatbox/input";
+
+/// A parameter's value as a number, to see how far it moved.
+pub fn number(value: &Value) -> Option<f64> {
+    value
+        .as_f64()
+        .or_else(|| value.as_bool().map(|on| f64::from(u8::from(on))))
 }
 
 impl State {
@@ -59,14 +67,21 @@ impl State {
         self.resent();
         // Ours, so none of these is something you flipped. `before` also has the reactions.
         for u in updates {
-            self.values.insert(u.address, u.value);
+            self.put(u.address, u.value);
         }
         for b in &before {
             if let Some(value) = &b.expected {
-                self.values.insert(b.address.clone(), value.clone());
+                self.put(b.address.clone(), value.clone());
             }
         }
         Ok(before)
+    }
+    fn put(&mut self, address: String, value: Value) {
+        if let Some(n) = number(&value) {
+            self.counted.insert(address.clone(), n);
+        }
+        self.sent_at.insert(address.clone(), self.osc.now());
+        self.values.insert(address, value);
     }
     /// `auto` when a rule does it and not you, which undo leaves alone.
     pub fn apply(
@@ -146,6 +161,9 @@ impl State {
                 title,
             } => {
                 let before = before.ok_or_else(|| format!("Cannot undo {title}"))?;
+                if address == CHATBOX {
+                    self.announcement = None;
+                }
                 self.game(&address, before, false)?;
             }
             Undo::Wear(id) => self.wear(&id)?,
@@ -185,9 +203,17 @@ impl State {
             game::mute_answered(&self.osc)?;
         }
         let plan = actions::plan(action, arg, title, &self.db, &self.values, &mut self.normal)?;
-        if matches!(action, "chat" | "clear") {
+        if action == "chat" {
+            let now = self.osc.now();
+            // VRChat ignores messages that come too often.
+            let soon = |t| now.saturating_duration_since(t) < Duration::from_millis(1500);
+            if self.last_chat.is_some_and(soon) {
+                return Err("Too soon after the last message, so it wasn't sent".into());
+            }
+            self.last_chat = Some(now);
+        }
+        if plan.address == CHATBOX {
             self.announcement = None;
-            self.last_chat = Some(self.osc.now());
         }
         self.game(&plan.address, plan.value, plan.sound)?;
         self.remember(Undo::Game {
@@ -195,6 +221,12 @@ impl State {
             before: plan.before,
             title: plan.title,
         });
+        // Sent all the same, in case that is out of date.
+        let mode = self.values.get("/usercamera/Mode");
+        if matches!(action, "photo" | "timed") && mode.is_some_and(|m| equal(m, &json!(0))) {
+            let closed = "Your camera is closed. Open it in VRChat first: apps aren't allowed to";
+            return Err(closed.into());
+        }
         self.note(title);
         Ok(title.into())
     }
@@ -221,7 +253,7 @@ impl State {
             return;
         }
         self.last_announcement = Some(self.osc.now());
-        if let Err(e) = self.game("/chatbox/input", json!(line), false) {
+        if let Err(e) = self.game(CHATBOX, json!(line), false) {
             self.note(&e);
         }
     }
@@ -248,9 +280,10 @@ impl State {
         if name.is_empty() {
             return Ok(());
         }
-        let (worn, wanted) = (self.worn(), normalize(name));
+        // By its exact name: "Outfit 2" and "Outfit two" sound alike but aren't the same preset.
+        let (worn, wanted) = (self.worn(), name.to_lowercase());
         let presets = worn.view.presets.iter();
-        let mut found = presets.filter(|p| normalize(&p.name) == wanted);
+        let mut found = presets.filter(|p| p.name.to_lowercase() == wanted);
         let (Some(preset), None) = (found.next(), found.next()) else {
             return Ok(());
         };
@@ -272,10 +305,14 @@ impl State {
             Kind::Bool => json!(on),
             _ => json!(u8::from(on)),
         };
+        let linked = setup::linked(avatar, extra);
         let updates = avatar
             .params
             .iter()
-            .filter(|p| p.kind == first.kind && (p.param == param || extra.contains(&p.param)))
+            .filter(|p| {
+                let linked = linked.iter().any(|extra| extra.param == p.param);
+                p.kind == first.kind && (p.param == param || linked)
+            })
             .map(|p| Change {
                 index: p.index,
                 address: p.address.clone(),
@@ -382,27 +419,29 @@ impl Engine {
     pub fn set_announce(&self, on: bool, nickname: String, hide: bool) -> Result<()> {
         self.change(|s| {
             let announce = &mut s.db().game.announce;
-            (announce.on, announce.nickname, announce.hide) = (on, nickname, hide);
+            (announce.on, announce.hide) = (on, hide);
+            announce.nickname.clone_from(&nickname);
             Ok(())
         })
     }
     pub fn save_chat(&self, rows: Vec<ChatRow>, sound: bool) -> Result<Value> {
         self.change(|s| {
             let game = &mut s.db().game;
-            (game.chat, game.sound) = (rows, sound);
+            (game.chat, game.sound) = (rows.clone(), sound);
             Ok(s.game_page()["chat"].take())
         })
     }
     pub fn set_auto(&self, key: &str, start: String, end: String, restore: bool) -> Result<()> {
-        self.change(|s| {
+        let rule = |s: &mut State| {
             if !actions::game_data().triggers.iter().any(|t| t.0 == key) {
                 return Err(format!("Unknown rule {key}"));
             }
             let rule = s.db().game.auto.entry(key.into()).or_default();
-            (rule.start, rule.end, rule.restore) = (start, end, restore);
-            s.restores.remove(key);
+            (rule.start, rule.end) = (start.clone(), end.clone());
+            rule.restore = restore;
             Ok(())
-        })
+        };
+        self.change_then(rule, |s| drop(s.restores.remove(key)))
     }
     pub fn play_sound(&self, sound: Sound) {
         if let Some(audio) = self.audio() {

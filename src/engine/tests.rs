@@ -40,6 +40,7 @@ struct Fake {
     file: Mutex<Option<String>>,
     exported: Mutex<Value>,
     python: Option<Value>,
+    damaged: Vec<String>,
 }
 impl Default for Fake {
     fn default() -> Self {
@@ -60,6 +61,7 @@ impl Default for Fake {
             file: Mutex::default(),
             exported: Mutex::default(),
             python: None,
+            damaged: vec![],
         }
     }
 }
@@ -94,12 +96,13 @@ impl World for Fake {
     fn keep_unreadable(&self) -> Result<String> {
         self.unreadable.clone()
     }
-    fn scan(&self, fix: bool) -> Result<Vec<Avatar>> {
+    fn scan(&self, fix: &dyn Fn() -> bool) -> Result<Vec<Avatar>> {
+        let fix = fix();
         lock(&self.scans).push(fix);
         Ok(lock(&self.avatars).clone())
     }
-    fn find_python(&self) -> Result<Option<Value>> {
-        Ok(self.python.clone())
+    fn find_python(&self) -> Result<Option<(Value, Vec<String>)>> {
+        Ok(self.python.clone().map(|p| (p, self.damaged.clone())))
     }
     fn choose_python(&self) -> Result<Option<Value>> {
         Ok(self.python.clone())
@@ -264,6 +267,8 @@ impl Test {
         t.wears(A);
         t.says(HAT, json!(false));
         t.says(AFK, json!(false));
+        // An avatar that loads sets off no rules.
+        *lock(&t.clock) += Duration::from_millis(3001);
         t
     }
     /// What the engine's thread does each time something happened.
@@ -439,6 +444,8 @@ fn commands_automatic_presets_manual_overrides_and_chat() {
     assert_eq!(t.last(), ("/input/Jump".into(), json!(1)));
     assert_eq!(t.saved()["game"]["groups"]["moves"], true);
 
+    // Not an echo of what was sent above.
+    t.wait(2000);
     assert_eq!(t.pick_start(A, &[HAT.into()]), "");
     t.says(HAT, json!(false));
     assert_eq!(t.events("picked"), [json!([HAT])]);
@@ -497,7 +504,7 @@ fn a_toggle_vrchat_does_not_confirm_is_reported_once() {
     t.wait(4000);
     assert_eq!(
         t.shows()["notice"],
-        format!("No OSC confirmation for {HAT}")
+        "VRChat didn't respond to Hat, so it may not have changed."
     );
     let count = t.shows()["log"].as_array().unwrap().len();
     t.wait(4000);
@@ -712,6 +719,343 @@ fn announcements_wait_for_each_other_and_for_what_you_said() {
 }
 
 #[test]
+fn your_own_message_is_never_too_soon_after_an_announcement() {
+    let t = Test::worn(profile(json!({"game": {"announce": {"on": true}}})));
+    let chat = |text: &str| ("/chatbox/input".to_owned(), json!(text));
+    t.hears("computer hat on").unwrap();
+    t.wait(500);
+    assert_eq!(t.last().0, "/chatbox/input");
+    assert_eq!(t.send_chat("Hello"), "Chatbox");
+    assert_eq!(t.last(), chat("Hello"));
+    // Undo and clearing are never too soon.
+    t.wait(500);
+    t.undo();
+    assert_eq!(t.last(), chat(""));
+    assert_eq!(t.shows()["notice"], "");
+    t.wait(1100);
+    assert_eq!(t.send_chat("Again"), "Chatbox");
+    t.wait(500);
+    let count = t.count();
+    t.hears("computer clear chatbox").unwrap();
+    assert_eq!((t.count(), t.last()), (count + 1, chat("")));
+}
+#[test]
+fn a_message_that_is_too_soon_changes_nothing() {
+    let t = Test::worn(profile(json!({"game": {"announce": {"on": true}}})));
+    assert_eq!(t.send_chat("One"), "Chatbox");
+    t.wait(1400);
+    let count = t.count();
+    assert!(t.send_chat("Two").starts_with("Too soon"));
+    assert_eq!(t.count(), count);
+    // Ten seconds after the one that was sent.
+    t.wait(8600);
+    t.hears("computer hat on").unwrap();
+    t.tick();
+    assert!(t.last().1.as_str().unwrap().ends_with("hat on"));
+    // Neither does it take the place of an announcement that is waiting.
+    let t = Test::worn(profile(json!({"game": {"announce": {"on": true}}})));
+    t.hears("computer hat on").unwrap();
+    t.tick();
+    t.hears("computer hat off").unwrap();
+    t.act(|s| s.last_chat = Some(s.osc.now()));
+    assert!(t.send_chat("Two").starts_with("Too soon"));
+    t.wait(3000);
+    assert!(t.last().1.as_str().unwrap().ends_with("hat off"));
+}
+#[test]
+fn a_photo_with_a_closed_camera_is_not_called_done() {
+    let t = Test::worn(profile(json!({"game": {"announce": {"on": true}}})));
+    t.says("/usercamera/Mode", json!(0));
+    for command in ["take a photo", "timed photo"] {
+        let count = t.count();
+        let error = t.hears(&format!("computer {command}")).unwrap_err();
+        assert!(error.starts_with("Your camera is closed."), "{error}");
+        assert!(t.count() > count, "it is sent all the same");
+        assert!(t.game_press(command).starts_with("Your camera is closed."));
+    }
+    t.wait(5000);
+    assert!(!t.ears.said("Done") && !t.ears.said("say take a photo"));
+    assert_ne!(t.last().0, "/chatbox/input", "nothing is announced");
+    t.says("/usercamera/Mode", json!(1));
+    t.hears("computer take a photo").unwrap();
+    assert!(t.ears.said("Done"));
+}
+
+/// Wearing A since just now, with a rule that puts the hat on while you are AFK.
+fn with_rule(presets: Vec<Preset>, start: &str) -> Test {
+    let t = Test::worn(Fake::default());
+    save(&t, t.editor(A).unwrap().controls, presets);
+    t.set_auto("afk", start.into(), String::new(), false)
+        .unwrap();
+    t.wears(A);
+    t.says(HAT, json!(false));
+    t.says(AFK, json!(false));
+    t
+}
+#[test]
+fn an_avatar_that_loads_starts_no_rule() {
+    let t = with_rule(vec![preset("Summer", "Hat")], "Summer");
+    t.wait(3000);
+    t.says(AFK, json!(true));
+    assert_eq!(t.value(HAT), false);
+    assert_eq!(t.shows()["live"]["states"]["AFK"], true);
+    t.says(AFK, json!(false));
+    t.wait(1);
+    t.says(AFK, json!(true));
+    assert_eq!(t.value(HAT), true);
+}
+#[test]
+fn a_rule_takes_its_preset_by_the_exact_name() {
+    // What can be said of these is the same, or nothing at all.
+    for (named, wanted, runs) in [
+        ("Outfit two", "Outfit 2", false),
+        ("\u{5e3d}\u{5b50}", "\u{732b}", false),
+        ("\u{732b}", "\u{732b}", true),
+        ("\u{c9}T\u{c9}", "\u{e9}t\u{e9}", true),
+    ] {
+        let t = with_rule(vec![preset(named, "Hat")], wanted);
+        t.wait(4000);
+        t.says(AFK, json!(true));
+        assert_eq!(t.value(HAT), runs, "{named} {wanted}");
+    }
+    let both = vec![preset("Outfit two", "Coat"), preset("Outfit 2", "Hat")];
+    let t = with_rule(both, "outfit 2");
+    t.wait(4000);
+    t.says(AFK, json!(true));
+    assert_eq!((t.value(HAT), t.value(COAT)), (json!(true), Value::Null));
+}
+
+#[test]
+fn your_own_names_come_before_the_built_in_commands() {
+    let t = Test::worn(Fake::default());
+    let mut v = t.editor(A).unwrap();
+    v.controls[0].name = "Mute".into();
+    v.controls[1].name = "Panic".into();
+    save(&t, v.controls, vec![]);
+    t.says(MUTE, json!(false));
+    // The coat's value isn't known, so it can't be flipped, but the word is still yours.
+    let unknown = "Can't flip Panic yet: say \"on\" or \"off\" once";
+    assert_eq!(t.hears("computer panic").unwrap_err(), unknown);
+    assert_eq!(t.count(), 0);
+    t.hears("computer panic on").unwrap();
+    t.hears("computer panic").unwrap();
+    assert_eq!(t.last(), (COAT.into(), json!(false)));
+    t.hears("computer mute").unwrap();
+    assert_eq!(t.last(), (HAT.into(), json!(true)));
+    assert_eq!(mute_presses(&t), 0);
+}
+#[test]
+fn a_name_that_begins_with_the_wake_word_is_not_a_built_in_command_while_awake() {
+    for (mode, presses) in [("stay", 0), ("each", 1)] {
+        let t = Test::worn(profile(json!({"settings": {"mode": mode}})));
+        let controls = t.editor(A).unwrap().controls;
+        let names = ["Computer unmute", "Computer stop listening"];
+        save(&t, controls, names.map(|n| preset(n, "Hat")).into());
+        t.says(MUTE, json!(true));
+        let result = t.hears("computer unmute");
+        assert_eq!(result.is_ok(), presses == 1);
+        assert_eq!(mute_presses(&t), presses);
+        t.hears("computer computer unmute").unwrap();
+        assert_eq!(t.value(HAT), true);
+        assert_eq!(t.hears("computer stop listening").is_ok(), presses == 1);
+    }
+}
+#[test]
+fn switch_back_can_be_yours_until_there_is_an_avatar_to_go_back_to() {
+    let t = Test::worn(Fake::default());
+    let count = t.count();
+    let none = t.hears("computer switch back").unwrap_err();
+    assert_eq!((&*none, t.count()), ("No avatar to switch back to", count));
+    let controls = t.editor(A).unwrap().controls;
+    save(&t, controls, vec![preset("Switch back", "Hat")]);
+    t.hears("computer switch back").unwrap();
+    assert_eq!(t.last(), (HAT.into(), json!(true)));
+    t.act(|s| s.db().previous = Some(A.into()));
+    t.hears("computer switch back").unwrap();
+    assert_eq!(t.last(), ("/avatar/change".into(), json!(A)));
+}
+
+#[test]
+fn nothing_is_used_that_could_not_be_saved() {
+    let t = Test::worn(Fake::default());
+    save(
+        &t,
+        t.editor(A).unwrap().controls,
+        vec![preset("Summer", "Hat")],
+    );
+    let saved = t.saved();
+    *lock(&t.world.save_error) = Some("disk full".into());
+    let row = ChatRow {
+        text: "Hello!".into(),
+        ..Default::default()
+    };
+    t.set_auto("afk", "Summer".into(), String::new(), true)
+        .unwrap_err();
+    t.set_group("moves", true).unwrap_err();
+    t.set_announce(true, "Fox".into(), false).unwrap_err();
+    t.save_chat(vec![row], false).unwrap_err();
+    t.save_height(Some(2.)).unwrap_err();
+    t.set_voice_name(A, "fox").unwrap_err();
+    t.adopt_aliases([(A.into(), "fox".into())].into())
+        .unwrap_err();
+    t.rename_menu(A, "Clothes", "Outfit").unwrap_err();
+    t.set_setting("wake", json!("fox")).unwrap_err();
+    t.says(AFK, json!(true));
+    assert_eq!(t.value(HAT), false);
+    assert_eq!(t.hears("fox hat on"), Ok(Outcome::Done));
+    for command in ["jump", "say hello", "wear fox"] {
+        let result = t.hears(&format!("computer {command}"));
+        assert_eq!(result, Ok(Outcome::Retry), "{command}");
+    }
+    assert_eq!(t.count(), 0);
+    let now = t.look(|s| serde_json::to_value(&*s.db).unwrap());
+    assert_eq!(now, saved);
+    // Nor is it saved along with something else later.
+    *lock(&t.world.save_error) = None;
+    t.set_setting("theme", json!("forest")).unwrap();
+    let mut only = saved;
+    only["settings"]["theme"] = json!("forest");
+    assert_eq!(t.saved(), only);
+}
+#[test]
+fn a_refused_rule_leaves_what_the_old_one_puts_back() {
+    let t = with_rule(vec![preset("Summer", "Hat")], "");
+    t.wait(4000);
+    t.set_auto("afk", "Summer".into(), String::new(), true)
+        .unwrap();
+    t.says(AFK, json!(true));
+    *lock(&t.world.save_error) = Some("disk full".into());
+    t.set_auto("afk", String::new(), String::new(), false)
+        .unwrap_err();
+    t.says(AFK, json!(false));
+    assert_eq!(t.value(HAT), false);
+}
+#[test]
+fn what_you_no_longer_allow_stops_even_if_it_cannot_be_saved() {
+    let t = with_vrcx();
+    t.set_setting("listening", json!(true)).unwrap();
+    assert!(t.ears.open.load(Ordering::SeqCst));
+    *lock(&t.world.save_error) = Some("disk full".into());
+    t.set_setting("listening", json!(false)).unwrap_err();
+    assert!(!t.ears.open.load(Ordering::SeqCst));
+    t.set_setting("use_vrcx", json!(false)).unwrap_err();
+    assert!(!t.may_show_pictures());
+    t.set_setting("use_vrcx", json!(true)).unwrap_err();
+    assert!(!t.may_show_pictures());
+}
+#[test]
+fn commands_do_not_wait_for_a_slow_disk() {
+    let t = Test::worn(Fake::default());
+    t.set_setting("listening", json!(true)).unwrap();
+    let (go, began) = step_by_step(&t);
+    std::thread::scope(|scope| {
+        let go = go;
+        let group = scope.spawn(|| t.set_group("moves", true));
+        began.recv().unwrap();
+        assert_eq!(t.shows()["game"]["groups"]["moves"], Value::Null);
+        t.hears("computer jump").unwrap();
+        assert_eq!(t.count(), 0);
+        t.hears("computer hat on").unwrap();
+        assert_eq!(t.value(HAT), true);
+        // Pausing neither, although it is saved as well.
+        let pause = scope.spawn(|| t.set_setting("listening", json!(false)));
+        let end = Instant::now() + Duration::from_secs(10);
+        while t.ears.open.load(Ordering::SeqCst) {
+            assert!(Instant::now() < end);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        // The group, the pause, and the group again with that in it.
+        for _ in 0..3 {
+            go.send(()).unwrap();
+        }
+        assert_eq!(pause.join().unwrap(), Ok(true));
+        group.join().unwrap().unwrap();
+    });
+    let saved = t.saved();
+    assert_eq!(saved["game"]["groups"]["moves"], true);
+    assert_eq!(saved["settings"]["listening"], false);
+    t.hears("computer jump").unwrap();
+}
+
+#[test]
+fn a_missed_toggle_is_named_as_you_know_it() {
+    let t = Test::worn(Fake::default());
+    let mut v = t.editor(A).unwrap();
+    v.controls[0].name = "Top hat".into();
+    save(&t, v.controls, vec![]);
+    t.press(A, "Hat", json!(true));
+    t.wait(4000);
+    let missed = "VRChat didn't respond to Top hat, so it may not have changed.";
+    assert_eq!(t.shows()["notice"], missed);
+    assert!(t.ears.said("Failed"));
+    // Without VRChat's port nothing is ever confirmed.
+    let t = Test::worn(Fake::default());
+    t.osc.update(|live| live.error = "Port taken".into());
+    t.press(A, "Hat", json!(true));
+    t.wait(5000);
+    assert_eq!(t.shows()["notice"], "");
+    assert!(!t.ears.said("Failed"));
+}
+
+/// Picks and returns what is found when VRChat then says these values.
+fn picks(t: &Test, says: &[(&str, Value)]) -> Vec<Value> {
+    t.events("picked");
+    assert_eq!(t.pick_start(A, &[]), "");
+    for (address, value) in says {
+        t.says(address, value.clone());
+    }
+    t.pick_stop();
+    t.events("picked")
+}
+#[test]
+fn what_we_sent_ourselves_is_not_picked() {
+    let t = Test::worn(Fake::default());
+    t.press(A, "Hat", json!(true));
+    t.wait(1900);
+    // An echo, and an answer from just before it took.
+    let echo = [(HAT, json!(true)), (HAT, json!(false)), (COAT, json!(true))];
+    assert_eq!(picks(&t, &echo), [json!([COAT])]);
+    t.wait(100);
+    assert_eq!(picks(&t, &[(HAT, json!(true))]), [json!([HAT])]);
+}
+#[test]
+fn a_slider_that_hardly_moves_is_not_picked() {
+    let t = Test::worn(Fake::default());
+    t.says(COAT, json!(0.5));
+    let still = [(COAT, json!(0.503)), (COAT, json!(0.498))];
+    assert!(picks(&t, &still).is_empty());
+    // Moved slowly it still adds up.
+    let slowly = [(COAT, json!(0.503)), (COAT, json!(0.507))];
+    assert_eq!(picks(&t, &slowly), [json!([COAT])]);
+}
+#[test]
+fn how_far_back_counts_as_moving_by_itself() {
+    // Without VRChat's port, changes are seen only every 3 seconds.
+    for (error, passed, noisy) in [
+        ("", 4900, true),
+        ("", 5000, false),
+        ("Port taken", 5000, true),
+        ("Port taken", 9900, true),
+        ("Port taken", 10000, false),
+    ] {
+        let t = Test::worn(Fake::default());
+        t.osc.update(|live| live.error = error.into());
+        for on in [true, false, true] {
+            t.says(HAT, json!(on));
+        }
+        t.wait(passed);
+        let found = picks(&t, &[(HAT, json!(false))]);
+        assert_eq!(found.is_empty(), noisy, "{error} {passed}");
+    }
+    // Twice is you trying it.
+    let t = Test::worn(Fake::default());
+    t.wait(5000);
+    t.says(HAT, json!(true));
+    t.says(HAT, json!(false));
+    assert_eq!(picks(&t, &[(HAT, json!(true))]), [json!([HAT])]);
+}
+
+#[test]
 fn snapshots_are_sent_when_they_differ_and_not_too_often() {
     let t = Test::worn(Fake::default());
     // The first one is what start-up left to tell.
@@ -794,9 +1138,9 @@ fn what_moves_by_itself_is_not_picked() {
         t.says(blink, json!(i % 2 == 0));
         t.wait(600);
     }
-    // Many steps within half a second are one change.
+    let sway = "/avatar/parameters/Sway";
     for i in 1..10 {
-        t.says(COAT, json!(f64::from(i) / 10.));
+        t.says(sway, json!(f64::from(i) / 10.));
     }
     assert_eq!(t.pick_start(B, &[]), "Wear this avatar first");
     let gone = t.pick_start(A, &["/avatar/parameters/Gone".into()]);
@@ -805,9 +1149,13 @@ fn what_moves_by_itself_is_not_picked() {
     t.tick();
     assert_eq!(t.events("picked").len(), 0);
     t.says(blink, json!(true));
+    t.says(sway, json!(1.));
     t.says(HAT, json!(true));
     t.says(COAT, json!(1.));
     t.says("/avatar/eyeheight", json!(1.5));
+    // Each is listed once, where it was found.
+    t.says(HAT, json!(false));
+    assert!(lock(&t.osc.live).moves.is_empty(), "taken each time");
     let picked = t.events("picked");
     assert_eq!(picked, [json!([HAT]), json!([COAT, HAT])]);
     t.wears(A);
@@ -1151,6 +1499,26 @@ fn an_import_asks_first_backs_up_and_puts_everything_back_when_saving_fails() {
     }
 }
 #[test]
+fn an_automatic_import_says_what_was_damaged() {
+    let notice = |damaged: &[&str]| {
+        let t = Test::start(Fake {
+            python: Some(json!({"settings": {"theme": "forest"}})),
+            damaged: damaged.iter().map(|d| (*d).into()).collect(),
+            ..Default::default()
+        });
+        assert_eq!(t.shows()["settings"]["theme"], "forest");
+        t.shows()["notice"].as_str().unwrap().to_owned()
+    };
+    let fine = "Imported Python settings. Review permissions and audio before resuming.";
+    assert_eq!(notice(&[]), fine);
+    assert_eq!(
+        notice(&["menus.json: EOF", "avatars/avtr_b.json: EOF"]),
+        format!(
+            "{fine} Left out, because it is damaged: menus.json: EOF, avatars/avtr_b.json: EOF"
+        )
+    );
+}
+#[test]
 fn python_settings_replace_the_profile_after_a_copy() {
     let t = Test::worn(Fake {
         python: Some(json!({
@@ -1387,7 +1755,7 @@ fn the_thread_reacts_by_itself_and_then_rests() {
         let end = Instant::now() + Duration::from_secs(20);
         while !done() {
             assert!(Instant::now() < end);
-            *lock(&t.clock) = Instant::now();
+            *lock(&t.clock) = Instant::now() + Duration::from_secs(4);
             std::thread::sleep(Duration::from_millis(5));
         }
     };
@@ -1694,7 +2062,12 @@ fn a_change_made_during_an_import_is_kept() {
 }
 #[test]
 fn every_failed_save_is_shown_once() {
-    let changes: [fn(&Test) -> bool; 9] = [
+    let changes: [fn(&Test) -> bool; 11] = [
+        |t| {
+            let none = String::new;
+            t.set_auto("afk", none(), none(), true).is_err()
+        },
+        |t| t.set_setting("use_vrcx", json!(true)).is_err(),
         |t| t.set_setting("theme", json!("forest")).is_err(),
         |t| t.set_group("moves", true).is_err(),
         |t| t.set_voice_name(A, "fox").is_err(),
@@ -1713,5 +2086,25 @@ fn every_failed_save_is_shown_once() {
         let s = t.shows();
         assert_eq!(s["message"], "disk full", "{i}");
         assert_eq!(s["log"].as_array().unwrap().len(), 1, "{i}");
+    }
+}
+#[test]
+fn trying_a_control_follows_its_extras_to_another_tag() {
+    let names = ["Hat", "Coat", "Hue:Float"];
+    for tag in ["VF9_", "VF_a1b2c3d4_"] {
+        let world = Fake {
+            avatars: Mutex::new(vec![with_params(A, tag, &names)]),
+            ..Fake::default()
+        };
+        let t = Test::start(world);
+        t.wears(A);
+        lock(&t.sent).clear();
+        // As saved on an earlier upload. A slider can't take a switch's value.
+        let extra = ["VF1_Coat".to_owned(), "VF1_Hue".to_owned()];
+        assert_eq!(t.try_param(A, &format!("{tag}Hat"), &extra), "Sent");
+        let mut sent: Vec<_> = lock(&t.sent).iter().map(|m| m.0.clone()).collect();
+        sent.sort();
+        let on = |key| format!("/avatar/parameters/{tag}{key}");
+        assert_eq!(sent, [on("Coat"), on("Hat")]);
     }
 }

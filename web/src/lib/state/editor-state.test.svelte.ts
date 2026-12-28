@@ -61,7 +61,11 @@ describe('editorState', () => {
     expect(id).toBe('avtr_abc');
     expect(structuredClone(controls)).toEqual(data().controls);
     expect(presets[1].name).toBe(' beach ');
-    expect(actions).toEqual({ dragged: true, presets_dragged: false, deleted: ['Old'] });
+    const shown = [
+      { param: 'Hat', name: 'Hat' },
+      { param: 'Coat', name: 'Coat' },
+    ];
+    expect(actions).toEqual({ dragged: true, presets_dragged: false, deleted: ['Old'], shown });
     expect(editorState.dirty).toBe(false);
     expect(editorState.editing).not.toBe(editing);
     expect(editorState.selectedControl).toBe(editorState.editing!.controls[1]);
@@ -76,7 +80,25 @@ describe('editorState', () => {
       dragged: false,
       presets_dragged: false,
       deleted: [],
+      shown,
     });
+  });
+
+  it('tells a save what the rows were when you opened them, or last saved', async () => {
+    const saved = data();
+    saved.controls[0] = control('Hat', { name: 'cap', shared: true, source: 'VF1_Hat' });
+    let answer = (_: SaveReply) => {};
+    api.save.mockReturnValueOnce(new Promise<SaveReply>((resolve) => (answer = resolve)));
+    editorState.editing!.controls[0].name = 'cap';
+    editorState.changed();
+    const saving = editorState.save();
+    expect(api.save.mock.lastCall![3].shown[0]).toEqual({ param: 'Hat', name: 'Hat' });
+    editorState.changed(); // meanwhile, so the page keeps its own rows
+    answer({ ok: true, warning: '', editor: saved });
+    await saving;
+    await editorState.save();
+    const first = { param: 'Hat', name: 'cap', source: 'VF1_Hat' };
+    expect(api.save.mock.lastCall![3].shown[0]).toEqual(first);
   });
 
   it('keeps a change made during a save', async () => {

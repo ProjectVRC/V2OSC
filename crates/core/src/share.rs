@@ -829,7 +829,13 @@ impl Rule<Control, FileControl> for ControlRule<'_> {
     }
     fn made(&self, row: &FileControl, old: Option<&Control>) -> Control {
         let param = old.map(|c| &c.param).filter(|p| !p.is_empty());
-        to_control(row, self.shared, param.unwrap_or(&row.param))
+        let mut c = to_control(row, self.shared, param.unwrap_or(&row.param));
+        // Still the original of what it is for all avatars. A file doesn't say that.
+        if let Some(old) = old.filter(|old| old.home) {
+            c.home = true;
+            c.source.clone_from(&old.source);
+        }
+        c
     }
     fn key(&self, row: &FileControl) -> String {
         self.id.key(&row.param)
@@ -1606,8 +1612,8 @@ fn merge_safely(
         }
     }
 }
-/// Rows whose tags differ mean the same control unless the avatar has several by that name. The
-/// editor uses the first of them.
+/// Rows whose tags differ mean the same control unless the avatar has several by that name. The one
+/// with its tag counts, or else the first.
 fn without_twins(file: &Setup, avatars: &[Avatar]) -> Setup {
     let mut out = file.clone();
     for a in avatars {
@@ -1618,10 +1624,17 @@ fn without_twins(file: &Setup, avatars: &[Avatar]) -> Setup {
         for p in &a.params {
             *times.entry(&p.key).or_default() += 1;
         }
+        let there: HashSet<&str> = a.params.iter().map(|p| p.param.as_str()).collect();
+        let exact = row.controls.iter().filter(|c| there.contains(&*c.param));
+        let exact: HashSet<String> = exact.map(|c| key_of(&c.param)).collect();
         let mut seen = HashSet::new();
         row.controls.retain(|c| {
             let key = key_of(&c.param);
-            times.get(key.as_str()).is_some_and(|n| *n > 1) || seen.insert(key)
+            if times.get(key.as_str()).is_some_and(|n| *n > 1) {
+                return true;
+            }
+            let other = exact.contains(&key) && !there.contains(&*c.param);
+            !other && seen.insert(key)
         });
     }
     out
@@ -1719,7 +1732,12 @@ mod tests {
         serde_json::from_value(v).unwrap()
     }
     fn save(db: &mut Profile, avatar: &Avatar, v: Editor, presets: Vec<Preset>) {
-        save_setup(db, avatar, v.controls, presets, &SaveActions::default());
+        let actions = SaveActions {
+            dragged: true,
+            presets_dragged: true,
+            ..SaveActions::default()
+        };
+        save_setup(db, avatar, v.controls, presets, &actions);
     }
     // Built the way the app does it, by saving editors.
     fn sample() -> Profile {
@@ -1825,7 +1843,7 @@ mod tests {
             "controls": [
                 {"param": "VF9_Hat", "name": "Hat", "also": [], "extra": ["Coat"], "shared": false,
                     "use": true, "menu": "Clothes"},
-                {"param": "VF9_Coat", "name": "Coat", "also": [], "extra": [], "chosen": true, "use": true},
+                {"param": "VF9_Coat", "name": "Jacket", "also": [], "extra": [], "chosen": true, "use": true},
                 {"param": "VF9_Style", "name": "Coat", "also": [], "extra": [], "custom": true, "use": true},
             ],
             "presets": [{"name": "Old", "also": [], "global": false,
@@ -1973,6 +1991,38 @@ mod tests {
         assert_eq!(names, ["One", "Two"]);
     }
     #[test]
+    fn of_two_tags_for_one_parameter_the_right_one_is_taken() {
+        let row =
+            |tag: &str, name| json!({"param": format!("{tag}Hat"), "type": "Bool", "name": name});
+        let rows = [row("VF1_", "Old"), row("VF12_", "Now")];
+        let f = setup_file(json!({"avatars": {A: {"controls": rows}}}));
+        let db = safely(&Profile::default(), &f, Merge::Keep).0;
+        assert_eq!(editor(&a(), &db).controls[0].name, "Now");
+    }
+    #[test]
+    fn replacing_the_original_of_a_shared_control_keeps_it_the_original() {
+        let mut db = Profile::default();
+        let mut v = editor(&a(), &db);
+        let added = json!({"param": "VF12_Glow", "name": "Shine", "custom": true, "shared": true});
+        v.controls.retain(|c| c.param != "VF12_Glow");
+        v.controls.push(read(added));
+        save(&mut db, &a(), v, vec![]);
+        let row = json!({"param": "VF1_Glow", "type": "Float", "name": "Tint", "custom": true});
+        let f = setup_file(json!({"avatars": {A: {"controls": [row]}}}));
+        let mut db = merge(&db, &f, Merge::Replace).0;
+        let mine = control_of(&db, A, "Glow");
+        assert_eq!((mine.name.as_str(), mine.home), ("Tint", true));
+        // So deleting it from all avatars, here on another one, still finds it.
+        let mut v = editor(&b(), &db);
+        v.controls.retain(|c| !c.shared);
+        let deleted = SaveActions {
+            deleted: vec!["VF12_Glow".into()],
+            ..SaveActions::default()
+        };
+        save_setup(&mut db, &b(), v.controls, vec![], &deleted);
+        assert!(!editor(&a(), &db).controls.iter().any(|c| c.custom));
+    }
+    #[test]
     fn a_control_for_all_avatars_does_not_override_one_you_changed() {
         let row = json!({"param": "VF1_Hat", "type": "Bool", "name": "Lid"});
         let f = setup_file(json!({"controls": [row]}));
@@ -2045,7 +2095,7 @@ mod tests {
             let text = f.to_string();
             assert_eq!(left, 0);
             for private in [secret, "1.2345", "address"] {
-                assert!(!text.contains(private), "{private}");
+                assert!(!text.contains(private));
             }
             let keys: Vec<_> = f.as_object().unwrap().keys().collect();
             let wanted = [

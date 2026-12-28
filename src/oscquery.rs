@@ -6,7 +6,7 @@ use crate::{
 };
 use serde_json::Value;
 use std::{io::Read, sync::Arc, time::Duration};
-use v2osc_core::model::Values;
+use v2osc_core::{actions::game_data, model::Values};
 
 fn collect(node: &Value, map: &mut Values) {
     if let Some(addr) = node["FULL_PATH"].as_str()
@@ -34,15 +34,26 @@ fn merge(now: &mut Live, before: &Live, id: String, map: Values) {
         }
         now.wear(id);
     }
+    let flipped = now.flips.len();
     for (k, v) in map {
         // Asked before the mute button was pressed, so this answer is from before it as well.
         if k == MUTE && now.awaiting.contains_key(MUTE) && !before.awaiting.contains_key(MUTE) {
             continue;
         }
         if other || now.values.get(&k) == before.values.get(&k) {
+            // A first look at a value says nothing about it having changed.
+            let moves = if now.values.contains_key(&k) {
+                usize::MAX
+            } else {
+                now.moves.len()
+            };
             now.observed(k, v);
+            now.moves.truncate(moves);
         }
     }
+    // An answer has no order of its own, so what ended goes before what began.
+    let place = |key: &str| game_data().triggers.iter().position(|r| r.0 == key);
+    now.flips[flipped..].sort_by_key(|(key, on)| (*on, place(key)));
 }
 pub fn poll(osc: Arc<Osc>) {
     std::thread::spawn(move || {
@@ -131,6 +142,36 @@ mod tests {
         let before = now.clone();
         merge(&mut now, &before, "avtr_a".into(), values(true));
         assert_eq!((now.avatar.as_str(), now.values.len()), ("avtr_b", 0));
+    }
+    #[test]
+    fn what_ended_goes_before_what_began_in_one_answer() {
+        let states = |afk: bool, seated: bool| {
+            let at = |name: &str| format!("/avatar/parameters/{name}");
+            Values::from([
+                (at("AFK"), json!(afk)),
+                (at("Seated"), json!(seated)),
+                (at("IsLocal"), json!(true)),
+            ])
+        };
+        // The values come in any order.
+        for _ in 0..20 {
+            let mut now = Live::default();
+            let mut answer = |values| {
+                let before = now.clone();
+                merge(&mut now, &before, "avtr_a".into(), values);
+                (
+                    std::mem::take(&mut now.flips),
+                    std::mem::take(&mut now.moves).len(),
+                )
+            };
+            assert_eq!(answer(states(false, true)), (vec![], 0));
+            let flips = [
+                vec![("sit", false), ("afk", true)],
+                vec![("afk", false), ("sit", true)],
+            ];
+            assert_eq!(answer(states(true, false)), (flips[0].clone(), 2));
+            assert_eq!(answer(states(false, true)), (flips[1].clone(), 2));
+        }
     }
     #[test]
     fn an_answer_from_before_the_mute_button_was_pressed_says_nothing() {

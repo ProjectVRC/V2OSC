@@ -3,63 +3,16 @@
 use crate::scan::RawAvatar;
 use regex::Regex;
 use std::{collections::HashMap, sync::LazyLock};
-use v2osc_core::model::{Avatar, Control, Kind, Other, Parameter};
+use v2osc_core::{
+    model::{Avatar, Control, Kind, Other, Parameter},
+    names::clean,
+};
 
 static PREFIX: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(?:VF\d*_|VF_[A-Za-z0-9]{8}_)+").unwrap());
+    LazyLock::new(|| Regex::new(r"^(?:VF\d+_|VF_[A-Za-z0-9]{8}_)+").unwrap());
 static NOISE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"/Latched$|_(IsPosed|IsGrabbed|Angle|Stretch|Squish)$|CollisionTag|TC_current|^OGB|^pcs/(contact|local|output|satisfaction|reset)|^Go/|^FT/v2|^State/|^VFH/|^VF |SyncData|SyncIndex|SyncPointer|_Driver|\$synthetic|[Cc]ontact|_CNST_|SPS_PLAYER_ID|^APS_(Pose|Hand)|HasLoaded|RemoteModeActive|IsLocal|MuteSelf|InStation|Earmuffs|IsOnFriendsList|VRMode|^(AFK|Seated|Grounded)$").unwrap()
 });
-fn clean(s: &str) -> String {
-    static TAG: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"<[^>]*>|-color=#?\w+-|--color-|^\([^)]*\)|^[a-zA-Z]:").unwrap()
-    });
-    let mut prev = ' ';
-    let mut out = String::new();
-    for c in TAG.replace_all(s, "").chars() {
-        if matches!(c, '\'' | '’') {
-            continue;
-        }
-        if (prev.is_ascii_lowercase() && c.is_ascii_uppercase())
-            || (prev.is_ascii_alphabetic() && c.is_ascii_digit())
-        {
-            out.push(' ')
-        }
-        out.push(if c.is_alphanumeric() || matches!(c, '&' | '+') {
-            c
-        } else {
-            ' '
-        });
-        prev = c;
-    }
-    let mut words = out
-        .split_whitespace()
-        .map(|s| {
-            let mut c = s.chars();
-            c.next()
-                .map(|c| c.to_uppercase().to_string())
-                .unwrap_or_default()
-                + &c.as_str().to_lowercase()
-        })
-        .collect::<Vec<_>>();
-    if words.len() > 1
-        && let Some(last) = words.last_mut()
-    {
-        match last.as_str() {
-            "L" => *last = "Left".into(),
-            "R" => *last = "Right".into(),
-            _ => {}
-        }
-    }
-    let name = words.join(" ");
-    match name.as_str() {
-        "C Eyes" => "Eye Color".into(),
-        "Furcoat" => "Fur Coat".into(),
-        "Physbones" => "Phys Bones".into(),
-        "Sps Plug" => "Plug".into(),
-        _ => name,
-    }
-}
 fn group(s: &str) -> String {
     match s.to_lowercase().as_str() {
         "aps" | "pcs" | "mpb" | "sps" => s.to_uppercase(),
@@ -214,5 +167,23 @@ mod tests {
         assert_eq!(items[1].menu.as_deref(), Some("APS"));
         assert_eq!(items[4].param, "VF12_Feet/Anklet");
         assert_eq!(view.params.len(), 14);
+    }
+    #[test]
+    fn long_tags_and_bare_ones_are_not_part_of_the_name() {
+        let input = |name: &str| RawControl {
+            name: name.into(),
+            input: Input {
+                kind: Kind::Bool,
+                address: format!("/avatar/parameters/{name}"),
+            },
+        };
+        let a = RawAvatar {
+            id: "avtr_aa".into(),
+            name: "Test".into(),
+            controls: ["VF_a1b2c3d4_Pocket", "VF_Anklet"].map(input).into(),
+        };
+        let found = describe(&a).controls;
+        let found = found.iter().map(|c| (c.key.as_deref().unwrap(), &*c.name));
+        assert!(found.eq([("Pocket", "Pocket"), ("VF_Anklet", "Anklet")]));
     }
 }

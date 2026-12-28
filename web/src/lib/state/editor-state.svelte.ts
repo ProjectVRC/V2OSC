@@ -5,6 +5,7 @@ import type {
   Preset,
   SaveActions,
   SaveReply,
+  ShownRow,
 } from '#lib/types/index.js';
 import { messageOf } from '#lib/utils/error.js';
 import { appState } from './app-state.svelte.js';
@@ -38,6 +39,7 @@ class EditorState {
   selectedPreset = $state.raw<Preset | null>(null);
 
   #actions: SaveActions = {};
+  #shown: ShownRow[] = [];
   #revision = 0;
   #opening = 0;
   #resultTimer: ReturnType<typeof setTimeout> | undefined;
@@ -82,6 +84,7 @@ class EditorState {
       ? ''
       : "Couldn't read that avatar's file. Switch to it in VRChat, then try again.";
     this.dirty = false;
+    this.#remember(data);
     this.#actions = {};
     this.note = '';
     this.saveResult = null;
@@ -130,6 +133,7 @@ class EditorState {
           presets_dragged: false,
           deleted: [],
           ...this.#actions,
+          shown: this.#shown,
         })
       );
     } catch (error) {
@@ -139,6 +143,8 @@ class EditorState {
         editor: null,
       };
     }
+    // Also when you went on changing things: the next save starts from this one.
+    if (reply.ok && reply.editor && this.editing === current) this.#remember(reply.editor);
     if (reply.ok && sent === this.#revision && this.editing === current) {
       this.dirty = false;
       if (reply.editor) this.adopt(reply.editor);
@@ -151,11 +157,20 @@ class EditorState {
     else window.alert(reply.warning);
   }
 
+  #remember(data: EditorData | null) {
+    this.#shown = (data?.controls ?? []).map(({ param, name, source }) => ({
+      param,
+      name,
+      source,
+    }));
+  }
+
   /** Swaps in the saved copy, keeping the same toggle and preset selected. */
   adopt(data: EditorData) {
     const param = this.selectedControl?.param;
     const preset = this.selectedPreset;
     this.editing = data;
+    this.#remember(data);
     this.#actions = {};
     this.selectedControl = this.editing.controls.find((c) => c.param === param) ?? null;
     this.selectedPreset =

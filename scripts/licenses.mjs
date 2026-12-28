@@ -269,8 +269,9 @@ function rustLibrary(texts) {
 
 function plain(html) {
   const entities = { lt: '<', gt: '>', quot: '"', apos: "'", amp: '&' };
-  return html
-    .replace(/<[^>]*>/g, '')
+  return [...html.matchAll(/(?:^|>)([^<]*)/g)]
+    .map(([, text]) => text)
+    .join('')
     .replace(/&#x([0-9a-f]+);/gi, (_, code) => String.fromCodePoint(parseInt(code, 16)))
     .replace(/&#(\d+);/g, (_, code) => String.fromCodePoint(Number(code)))
     .replace(/&(lt|gt|quot|apos|amp);/g, (_, name) => entities[name]);

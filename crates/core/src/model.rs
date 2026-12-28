@@ -123,11 +123,19 @@ pub struct Control {
     pub auto: Option<bool>,
     #[serde(deserialize_with = "lenient::flag")]
     pub chosen: bool,
+    /// The parameter that an entry for all avatars was saved with, when this row comes from one.
     #[serde(
         skip_serializing_if = "Option::is_none",
         deserialize_with = "lenient::maybe_text"
     )]
     pub source: Option<String>,
+    /// The user's own control that was then set for all avatars, under `source`. Deleting it there
+    /// deletes this one too.
+    #[serde(
+        skip_serializing_if = "std::ops::Not::not",
+        deserialize_with = "lenient::flag"
+    )]
+    pub home: bool,
     /// Other parameters that change along with it, as saved.
     #[serde(deserialize_with = "lenient::texts")]
     pub extra: Vec<String>,
@@ -245,6 +253,21 @@ pub struct Editor {
     pub presets: Vec<Preset>,
 }
 
+/// A row as the page opened with it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Shown {
+    #[serde(deserialize_with = "lenient::text")]
+    pub param: String,
+    #[serde(deserialize_with = "lenient::text")]
+    pub name: String,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient::maybe_text"
+    )]
+    pub source: Option<String>,
+}
+
 /// What a save has to know besides the rows themselves.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -256,6 +279,10 @@ pub struct SaveActions {
     /// Shared controls that were deleted, which go from every avatar.
     #[serde(deserialize_with = "lenient::texts")]
     pub deleted: Vec<String>,
+    /// The rows the page opened with, to tell what the user changed from what changed since. None
+    /// when that is not known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shown: Option<Vec<Shown>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
