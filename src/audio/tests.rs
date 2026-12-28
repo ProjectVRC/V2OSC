@@ -1068,7 +1068,7 @@ fn sounds_play_when_wanted_at_the_volume_on_the_speaker() {
         let played = lock(&s.played);
         let whole = wav::parse(include_bytes!("../../sounds/done.wav")).unwrap();
         assert_eq!(played[0].0.as_deref(), Some("id of Headphones"));
-        assert_eq!(played[0].1, whole.at_volume(50.));
+        assert_eq!(played[0].1, whole.chime_at_volume(50.));
         assert_eq!((played[0].1.channels, played[0].1.rate), (2, 48000));
     }
     // One that isn't there is replaced by the default.

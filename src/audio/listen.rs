@@ -733,7 +733,8 @@ impl Listener {
         Ok(())
     }
 
-    fn play(&self, sound: Pcm) -> Result<()> {
+    /// Plays it, at its volume already, on the chosen speaker.
+    fn play(&self, sound: &Pcm) -> Result<()> {
         let settings = self.host.settings();
         // A speaker that isn't there now is replaced by the default one.
         let speaker = if settings.speaker.is_empty() {
@@ -741,8 +742,7 @@ impl Listener {
         } else {
             self.devices().outputs.find(&settings.speaker)
         };
-        self.io
-            .play(speaker.as_deref(), &sound.at_volume(settings.volume))
+        self.io.play(speaker.as_deref(), sound)
     }
     fn set_sound(&self, problem: String) {
         let changed = {
@@ -767,7 +767,9 @@ impl Listener {
         }
         let (this, deaf) = (self.clone(), self.deaf());
         thread::spawn(move || {
-            let result = wav::parse(sound.file()).and_then(|pcm| this.play(pcm));
+            let volume = this.host.settings().volume;
+            let result =
+                wav::parse(sound.file()).and_then(|pcm| this.play(&pcm.chime_at_volume(volume)));
             drop(deaf);
             this.set_sound(result.err().unwrap_or_default());
         });
@@ -780,11 +782,12 @@ impl Listener {
         thread::spawn(move || {
             let result = this.io.speak(&text).and_then(|samples| {
                 let _deaf = this.deaf();
-                this.play(Pcm {
+                let speech = Pcm {
                     rate: 24000,
                     channels: 1,
                     samples,
-                })
+                };
+                this.play(&speech.at_volume(this.host.settings().volume))
             });
             match result {
                 Ok(()) => this.set_sound(String::new()),

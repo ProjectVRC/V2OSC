@@ -4,6 +4,7 @@ export const CHANGES: { version: string; lines: string[] }[] = [
     version: '0.4.0 · Rust',
     lines: [
       'Whisper Base English now runs locally for second tries. Vosk handles continuous speech boundaries and quiet commands. Remote retries are optional on Audio.',
+      'The sounds are as loud as in the Python version again.',
     ],
   },
   {

@@ -72,10 +72,22 @@ impl Pcm {
             .collect()
     }
     /// The same sound at a volume from 0 to 100.
-    pub fn at_volume(mut self, volume: f64) -> Self {
-        let gain = (volume / 100.).clamp(0., 1.);
+    pub fn at_volume(self, volume: f64) -> Self {
+        self.amplified((volume / 100.).clamp(0., 1.))
+    }
+    /// One of our own sounds at a volume from 0 to 100, as the Python edition played it: the files
+    /// are quiet, and some outputs swallow the first few milliseconds while they wake up.
+    pub fn chime_at_volume(self, volume: f64) -> Self {
+        // The files peak near 0.15 of full scale, so this can't clip.
+        let mut sound = self.amplified(4. * (volume / 100.).clamp(0., 1.));
+        let quiet = vec![0; sound.rate as usize / 25 * usize::from(sound.channels)];
+        sound.samples = [&quiet[..], &sound.samples, &quiet].concat();
+        sound
+    }
+    fn amplified(mut self, gain: f64) -> Self {
         for sample in &mut self.samples {
-            *sample = (f64::from(*sample) * gain) as i16;
+            // Past full scale it stays there.
+            *sample = (f64::from(*sample) * gain).round() as i16;
         }
         self
     }
@@ -129,5 +141,19 @@ mod tests {
         assert_eq!(pcm.clone().at_volume(50.).samples, [500, -16384]);
         assert_eq!(pcm.clone().at_volume(0.).samples, [0, 0]);
         assert_eq!(pcm.clone().at_volume(900.).samples, pcm.samples);
+    }
+    #[test]
+    fn chimes_are_louder_than_their_files_and_start_with_silence() {
+        let pcm = Pcm {
+            rate: 1000,
+            channels: 2,
+            samples: vec![100, -100, 30000, -30000],
+        };
+        let chime = pcm.clone().chime_at_volume(50.);
+        assert_eq!(chime.samples.len(), 4 + 2 * 80, "40 ms before and after");
+        assert!(chime.samples[..80].iter().all(|&s| s == 0));
+        assert_eq!(chime.samples[80..84], [200, -200, i16::MAX, i16::MIN]);
+        assert!(chime.samples[84..].iter().all(|&s| s == 0));
+        assert!(pcm.chime_at_volume(0.).samples.iter().all(|&s| s == 0));
     }
 }
