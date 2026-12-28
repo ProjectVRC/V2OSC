@@ -123,6 +123,12 @@ impl State {
         Ok(())
     }
     pub fn undo(&mut self) -> Result<()> {
+        if let Some(Undo::Game { address, .. }) = self.history.front()
+            && address == "/input/Voice"
+        {
+            // Before it is taken off the list, or the next undo would take back something older.
+            game::mute_answered(&self.osc)?;
+        }
         match self.history.pop_front().ok_or("Nothing to undo")? {
             Undo::Restore {
                 id,
@@ -149,11 +155,21 @@ impl State {
     }
 
     fn game(&mut self, address: &str, value: Value, sound: bool) -> Result<()> {
+        if address == "/input/Voice" {
+            game::mute_answered(&self.osc)?;
+        }
         game::game(&self.osc, address, value, sound, self.generation)?;
-        if let Some(value) = lock(&self.osc.live).values.get(address) {
+        let osc = self.osc.clone();
+        let live = lock(&osc.live);
+        if let Some(value) = live.values.get(address) {
             self.values.insert(address.into(), value.clone());
         }
         self.resent();
+        // Sent all the same, in case VRChat is there and only wasn't heard yet. But most of these
+        // are never confirmed, and "done" for a panic that reached nobody would be a lie.
+        if !live.found() {
+            return Err("VRChat wasn't found, so this may not have worked".into());
+        }
         Ok(())
     }
     /// VRChat may not repeat what we sent, so the live values have to be told by us.
@@ -164,6 +180,10 @@ impl State {
     }
     /// One of VRChat's own controls.
     pub fn run(&mut self, action: &str, arg: &Value, title: &str) -> Result<String> {
+        if action == "mute" {
+            // Before the plan, which would call you "already muted" while that is changing.
+            game::mute_answered(&self.osc)?;
+        }
         let plan = actions::plan(action, arg, title, &self.db, &self.values, &mut self.normal)?;
         if matches!(action, "chat" | "clear") {
             self.announcement = None;

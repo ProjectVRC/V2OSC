@@ -2,6 +2,7 @@
 //! except for the thread that saves.
 
 use super::*;
+use crate::osc::MUTE;
 use rosc::{OscPacket, OscType};
 use serde_json::json;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -506,6 +507,114 @@ fn a_toggle_vrchat_does_not_confirm_is_reported_once() {
     t.clear_log();
     t.wait(5000);
     assert_eq!(t.shows()["log"], json!([]));
+}
+
+/// How often the mute button was pressed, not counting that it is let go of.
+fn mute_presses(t: &Test) -> usize {
+    let press = ("/input/Voice".into(), json!(1));
+    lock(&t.sent).iter().filter(|m| **m == press).count()
+}
+const NO_ANSWER: &str =
+    "VRChat didn't respond to the mute button, so your mute may not have changed";
+const WAITING: &str = "Still waiting for VRChat to answer the last one";
+
+#[test]
+fn mute_only_presses_when_something_must_change() {
+    let t = Test::worn(Fake::default());
+    // Not known yet, so pressing could do the opposite.
+    assert!(
+        t.hears("computer mute")
+            .unwrap_err()
+            .starts_with("Can't tell")
+    );
+    t.says(MUTE, json!(true));
+    assert_eq!(t.hears("computer mute").unwrap_err(), "Already muted");
+    assert_eq!(mute_presses(&t), 0);
+    t.hears("computer unmute").unwrap();
+    assert_eq!(mute_presses(&t), 1);
+}
+#[test]
+fn you_can_mute_again_as_soon_as_vrchat_has_answered() {
+    let t = Test::worn(Fake::default());
+    t.says(MUTE, json!(true));
+    t.hears("computer unmute").unwrap();
+    t.says(MUTE, json!(false));
+    t.hears("computer mute").unwrap();
+    assert_eq!(t.hears("computer undo").unwrap_err(), WAITING);
+    t.says(MUTE, json!(true));
+    t.hears("computer undo").unwrap();
+    t.says(MUTE, json!(false));
+    assert_eq!(mute_presses(&t), 3);
+    t.wait(10000);
+    assert_eq!(t.shows()["notice"], "");
+    assert!(!t.ears.said("Failed"));
+}
+#[test]
+fn mute_is_not_pressed_twice_while_vrchat_is_slow() {
+    let t = Test::worn(Fake::default());
+    t.says(MUTE, json!(true));
+    t.hears("computer unmute").unwrap();
+    t.wait(2000);
+    assert_eq!(t.hears("computer unmute").unwrap_err(), WAITING);
+    // From before VRChat had unmuted you, so it is no answer.
+    t.says(MUTE, json!(true));
+    assert_eq!(t.hears("computer unmute").unwrap_err(), WAITING);
+    // Not "already muted", as that is just about to change.
+    assert_eq!(t.hears("computer mute").unwrap_err(), WAITING);
+    // Another avatar doesn't make a second press any safer.
+    t.wears(A);
+    t.says(MUTE, json!(true));
+    assert_eq!(t.hears("computer unmute").unwrap_err(), WAITING);
+    assert_eq!(mute_presses(&t), 1);
+}
+#[test]
+fn an_ignored_mute_is_reported_and_can_be_tried_again() {
+    let t = Test::worn(Fake::default());
+    t.says(MUTE, json!(false));
+    t.hears("computer mute").unwrap();
+    t.says(MUTE, json!(false));
+    t.wait(3900);
+    assert!(!t.ears.said("Failed"));
+    t.wait(100);
+    assert_eq!(t.shows()["notice"], NO_ANSWER);
+    assert!(t.ears.said("Failed"));
+    // VRChat says you still aren't muted, so pressing again is right.
+    t.hears("computer mute").unwrap();
+    assert_eq!(mute_presses(&t), 2);
+}
+#[test]
+fn a_mute_without_any_answer_is_not_tried_again_blindly() {
+    let t = Test::worn(Fake::default());
+    t.says(MUTE, json!(false));
+    t.hears("computer mute").unwrap();
+    t.wait(4000);
+    assert_eq!(t.shows()["notice"], NO_ANSWER);
+    assert!(
+        t.hears("computer mute")
+            .unwrap_err()
+            .starts_with("Can't tell")
+    );
+    assert_eq!(mute_presses(&t), 1);
+    t.says(MUTE, json!(false));
+    t.hears("computer mute").unwrap();
+    assert_eq!(mute_presses(&t), 2);
+}
+#[test]
+fn a_command_is_not_called_done_when_vrchat_is_not_there() {
+    let t = Test::start(profile(json!({"game": {"announce": {"on": true}}})));
+    for command in ["panic", "safe mode", "take a photo", "clear chatbox"] {
+        let sent = t.count();
+        let error = t.hears(&format!("computer {command}")).unwrap_err();
+        assert!(error.starts_with("VRChat wasn't found"), "{error}");
+        assert!(t.count() > sent, "{command} is sent all the same");
+    }
+    assert!(t.game_press("panic").starts_with("VRChat wasn't found"));
+    assert!(!t.ears.said("Done") && !t.ears.said("say panic"));
+    t.wait(5000);
+    assert_ne!(t.last().0, "/chatbox/input", "nothing is announced");
+    t.wears(A);
+    t.hears("computer panic").unwrap();
+    assert!(t.ears.said("Done"));
 }
 
 #[test]

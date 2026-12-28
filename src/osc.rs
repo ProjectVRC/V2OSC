@@ -33,6 +33,9 @@ pub fn truthy(value: &Value) -> bool {
     }
 }
 
+/// Where VRChat reports whether you are muted. It can't be set, only toggled with a button.
+pub const MUTE: &str = "/avatar/parameters/MuteSelf";
+
 /// The Automatic rule that starts and ends with this address.
 pub fn trigger(address: &str) -> Option<&'static str> {
     let name = address.strip_prefix("/avatar/parameters/")?;
@@ -53,13 +56,23 @@ pub struct Live {
     pub watch: Option<controls::Watch>,
     pub reactions: std::collections::VecDeque<(u64, Vec<controls::Change>)>,
     pub awaiting: HashMap<String, (Value, Instant)>,
+    /// Whether VRChat said anything about your mute since the button was last pressed.
+    pub mute_heard: bool,
     /// Addresses VRChat changed since the engine last looked, the latest one last.
     pub changed: indexmap::IndexSet<String>,
     /// Automatic rules that VRChat started or ended since then, in order.
     pub flips: Vec<(&'static str, bool)>,
 }
 impl Live {
+    /// VRChat has been heard, so what is sent now has someone to reach.
+    pub fn found(&self) -> bool {
+        !self.avatar.is_empty()
+            || self
+                .last_packet
+                .is_some_and(|t| t.elapsed().as_secs() <= 10)
+    }
     pub fn observed(&mut self, addr: String, value: Value) {
+        self.mute_heard |= addr == MUTE;
         if let Some((want, _)) = self.awaiting.get(&addr)
             && *want == value
         {
@@ -92,7 +105,8 @@ impl Live {
         self.reactions.clear();
         self.avatar = id;
         self.values.clear();
-        self.awaiting.clear();
+        // The button isn't the avatar's, and a second press before the answer would undo the first.
+        self.awaiting.retain(|address, _| address == MUTE);
         self.changed.clear();
         self.flips.clear();
         self.generation += 1;
@@ -135,6 +149,10 @@ impl Live {
             missed.push(address.clone());
             false
         });
+        if !self.mute_heard && missed.iter().any(|address| address == MUTE) {
+            // Not a word about it, so whether you are muted is no longer known.
+            self.values.remove(MUTE);
+        }
         missed.sort_unstable();
         missed
     }
@@ -197,9 +215,8 @@ type Out = Box<dyn Fn(&[u8]) -> Result<()> + Send + Sync>;
 pub struct Osc {
     pub live: Mutex<Live>,
     pub bell: Bell,
-    /// When the chatbox and the mute button were last used. VRChat ignores them when it's too often.
+    /// When the chatbox was last used. VRChat ignores it when it's too often.
     pub last_chat: Mutex<Option<Instant>>,
-    pub last_mute: Mutex<Option<Instant>>,
     clock: Clock,
     out: Out,
 }
@@ -209,7 +226,6 @@ impl Osc {
             live: Mutex::default(),
             bell: Bell::default(),
             last_chat: Mutex::default(),
-            last_mute: Mutex::default(),
             clock,
             out,
         }

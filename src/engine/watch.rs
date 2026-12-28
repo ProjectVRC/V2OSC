@@ -3,7 +3,7 @@
 use super::{Awake, Effect, Engine, Pick, READINGS_GAP, Reading, SNAPSHOT_GAP, State, Undo};
 use crate::{
     audio::Sound,
-    osc::{lock, trigger},
+    osc::{MUTE, lock, trigger},
 };
 use serde_json::Value;
 use std::{
@@ -124,7 +124,21 @@ impl State {
             self.dirty = true;
         }
         let osc = self.osc.clone();
-        let missed = lock(&osc.live).missed(now);
+        let mut live = lock(&osc.live);
+        let mut missed = live.missed(now);
+        let mute = live.values.get(MUTE).cloned();
+        drop(live);
+        if let Some(i) = missed.iter().position(|address| address == MUTE) {
+            missed.remove(i);
+            if mute.is_none() {
+                self.values.remove(MUTE);
+            }
+            self.error(
+                "VRChat didn't respond to the mute button, so your mute may not have changed",
+            );
+            self.chime(Sound::Failed);
+            self.dirty = true;
+        }
         if !missed.is_empty() {
             self.error(&format!("No OSC confirmation for {}", missed.join(", ")));
             self.dirty = true;

@@ -1,7 +1,7 @@
 //! VRChat's own list of values over HTTP, for what its OSC messages didn't say.
 
 use crate::{
-    osc::{Live, Osc, lock},
+    osc::{Live, MUTE, Osc, lock},
     ports,
 };
 use serde_json::Value;
@@ -35,6 +35,10 @@ fn merge(now: &mut Live, before: &Live, id: String, map: Values) {
         now.wear(id);
     }
     for (k, v) in map {
+        // Asked before the mute button was pressed, so this answer is from before it as well.
+        if k == MUTE && now.awaiting.contains_key(MUTE) && !before.awaiting.contains_key(MUTE) {
+            continue;
+        }
         if other || now.values.get(&k) == before.values.get(&k) {
             now.observed(k, v);
         }
@@ -127,5 +131,21 @@ mod tests {
         let before = now.clone();
         merge(&mut now, &before, "avtr_a".into(), values(true));
         assert_eq!((now.avatar.as_str(), now.values.len()), ("avtr_b", 0));
+    }
+    #[test]
+    fn an_answer_from_before_the_mute_button_was_pressed_says_nothing() {
+        let muted = |on: bool| Values::from([(MUTE.into(), json!(on))]);
+        let mut now = Live::default();
+        merge(&mut now, &Live::default(), "avtr_a".into(), muted(false));
+        let before = now.clone();
+        now.mute_heard = false;
+        let pressed = (json!(true), std::time::Instant::now());
+        now.awaiting.insert(MUTE.into(), pressed);
+        merge(&mut now, &before, "avtr_a".into(), muted(false));
+        assert!(!now.mute_heard);
+        // The next question was sent after it, so its answer counts.
+        let before = now.clone();
+        merge(&mut now, &before, "avtr_a".into(), muted(true));
+        assert!(now.mute_heard && now.awaiting.is_empty());
     }
 }

@@ -2,7 +2,7 @@
 
 use crate::{
     Result, controls,
-    osc::{self, Osc},
+    osc::{self, MUTE, Osc},
 };
 use rosc::OscType;
 use serde_json::Value;
@@ -37,6 +37,13 @@ fn throttle(timer: &Mutex<Option<Instant>>, now: Instant, millis: u64) -> Result
         return Err("Wait before repeating this command".into());
     }
     *last = Some(now);
+    Ok(())
+}
+/// The button only toggles. Pressed again before VRChat answers, it would toggle straight back.
+pub fn mute_answered(osc: &Osc) -> Result<()> {
+    if osc::lock(&osc.live).awaiting.contains_key(MUTE) {
+        return Err("Still waiting for VRChat to answer the last one".into());
+    }
     Ok(())
 }
 pub fn game(osc: &Arc<Osc>, addr: &str, value: Value, sound: bool, generation: u64) -> Result<()> {
@@ -81,15 +88,15 @@ pub fn game(osc: &Arc<Osc>, addr: &str, value: Value, sound: bool, generation: u
         _ if SWITCHES.contains(&camera) => controls::typed(Kind::Bool, &value)?,
         _ if BUTTONS.contains(&addr) || matches!(camera, "Capture" | "CaptureDelayed") => {
             if addr == "/input/Voice" {
-                let muted = live
-                    .values
-                    .get("/avatar/parameters/MuteSelf")
-                    .and_then(Value::as_bool)
-                    .ok_or("Mute state unknown")?;
+                let muted = live.values.get(MUTE).and_then(Value::as_bool).ok_or(
+                    "Can't tell if you're muted yet. Use your mute key once, then try again",
+                )?;
                 if Some(!muted) != value.as_bool() {
                     return Err("Mute state already changed".into());
                 }
-                throttle(&osc.last_mute, osc.now(), 4000)?;
+                live.mute_heard = false;
+                live.awaiting
+                    .insert(MUTE.into(), (value.clone(), osc.now()));
             }
             let (off, on) = if camera.is_empty() {
                 (OscType::Int(0), OscType::Int(1))
