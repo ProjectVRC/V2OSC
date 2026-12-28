@@ -111,7 +111,8 @@
       <p>If a name is cut off, drag the line beside the left menu, or between the columns on Edit toggles and Presets. Double-click a line to reset it.</p>
       <p>The box beside the search sorts them: named first, newest or oldest upload, last updated, or name. Dates come from VRCX.</p>
       <p class="note">If VRChat ignores the switch, add that avatar to your <b>favorites</b> in game and try again.</p>
-      <p class="muted">Pictures and upload dates come from VRCX, if you allow it on <b>Permissions</b>. An avatar VRCX hasn't seen shows a plain coloured box. The first time, pictures arrive one a second, so VRChat isn't flooded with requests.</p>`],
+      <p class="muted">Pictures and upload dates come from VRCX, if you allow it on <b>Permissions</b>. An avatar VRCX hasn't seen shows a plain coloured box. The first time, pictures arrive one a second, so VRChat isn't flooded with requests.</p>
+      <p class="muted">With your own VRCXD server set up and allowed on <b>Permissions</b>, cards also show who made an avatar and when you last wore it, and you can sort by both.</p>`],
 
     ["presets", "Presets", `
       <p>A preset changes several things with one phrase, such as a whole outfit.</p>

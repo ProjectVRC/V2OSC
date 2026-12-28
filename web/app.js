@@ -28,11 +28,14 @@ const THEMES = [["midnight", "Midnight", "The original"], ["black", "Black", "Fo
 const SIZES = [["", "Default"], ["medium", "Medium"], ["large", "Large"]];
 
 // Avatar page orders. Dates are ISO text, so they compare as text; unknown ones go last.
+// The last item is the permission an order gets its data from.
 const SORTS = [
   ["", "Named first", null],
-  ["new", "Newest upload", (a, b) => b.uploaded.localeCompare(a.uploaded)],
-  ["old", "Oldest upload", (a, b) => (a.uploaded || "9999").localeCompare(b.uploaded || "9999")],
-  ["updated", "Last updated", (a, b) => b.updated.localeCompare(a.updated)],
+  ["new", "Newest upload", (a, b) => b.uploaded.localeCompare(a.uploaded), "use_vrcx"],
+  ["old", "Oldest upload", (a, b) => (a.uploaded || "9999").localeCompare(b.uploaded || "9999"), "use_vrcx"],
+  ["updated", "Last updated", (a, b) => b.updated.localeCompare(a.updated), "use_vrcx"],
+  ["worn", "Last worn", (a, b) => b.lastWorn.localeCompare(a.lastWorn), "use_vrcxd"],
+  ["author", "Author", (a, b) => !a.author - !b.author || a.author.localeCompare(b.author), "use_vrcxd"],
   ["name", "Name", (a, b) => a.name.localeCompare(b.name)],
 ];
 const day = iso => iso ? new Date(iso).toLocaleDateString(undefined, {day: "numeric", month: "short", year: "numeric"}) : "unknown";
@@ -299,6 +302,15 @@ function markWorn(root = document) {
     button.textContent = worn ? "Wearing now" : "Wear";
   });
 }
+let refillLibrary = () => {};
+// Asks VRCXD without making any page wait, and shows what came back.
+async function readVrcxd() {
+  const list = await api.vrcxd_refresh();
+  if (list) avatarList = list;
+  if (page === "lib" && list) refillLibrary();
+  // Only the note: a redraw would clear messages and choices elsewhere on the page.
+  if ($("#vrcxd-note")) $("#vrcxd-note").textContent = api.vrcxd_status().note;
+}
 function library() {
   const box = el("input", {className: "wide", placeholder: "Search avatars"});
   const grid = el("div", {className: "avatars"});
@@ -307,8 +319,8 @@ function library() {
     watcher.unobserve(entry.target);
     entry.target.prepend(thumb(entry.target.dataset.id));
   }));
-  // Without VRCX there are no dates to sort by.
-  const sorts = S.settings.use_vrcx ? SORTS : SORTS.filter(s => s[0] === "" || s[0] === "name");
+  // Without VRCX there are no upload dates to sort by, and without VRCXD no authors.
+  const sorts = SORTS.filter(s => !s[3] || S.settings[s[3]]);
   let order = sorts.find(s => s[0] === S.settings.sort) || sorts[0];
   const sorter = el("select", {title: "Sort by", onchange: e => {
     order = sorts.find(s => s[0] === e.target.value);
@@ -317,16 +329,20 @@ function library() {
     fill();
   }}, ...options(sorts.map(([value, text]) => [value, text]), order[0]));
   const dated = a => order[0] === "updated" ? "Updated " + day(a.updated)
-    : order[0] === "new" || order[0] === "old" ? "Uploaded " + day(a.uploaded) : null;
+    : order[0] === "new" || order[0] === "old" ? "Uploaded " + day(a.uploaded)
+    : a.lastWorn ? "Worn " + day(a.lastWorn) : null;
   const fill = () => {
     const wanted = box.value.toLowerCase();
-    const found = avatarList.filter(a => (a.name + " " + a.voice).toLowerCase().includes(wanted));
+    const found = avatarList.filter(a => (a.name + " " + a.voice + " " + a.author).toLowerCase().includes(wanted));
     if (order[2]) found.sort(order[2]);
     grid.replaceChildren(...found.map(a => {
       const problem = el("div", {className: "warn"});
       const card = el("div", {className: "card av"},
         el("b", {textContent: a.name}),
+        a.author && !a.own ? muted("By " + a.author) : null,
         dated(a) ? muted(dated(a)) : null,
+        a.own || a.favorite ? el("div", {}, ...[a.own && "Yours", a.favorite && "Favorite"].filter(Boolean)
+          .map(text => el("span", {className: "tag", textContent: text}))) : null,
         el("input", {value: a.voice, placeholder: `voice name, e.g. ${a.suggestion}`,
           onchange: async e => { a.voice = e.target.value; problem.textContent = await api.set_voice_name(a.id, a.voice); }}),
         problem,
@@ -347,6 +363,8 @@ function library() {
   };
   box.oninput = fill;
   fill();
+  // Fresh details wait for the next look when you're busy with a card.
+  refillLibrary = () => { if (!grid.contains(document.activeElement)) fill(); };
   const wake = S.settings.wake;
   return [
     pageHead(null, "Avatars", `Give an avatar a voice name, then say “${wake}, wear …”. “${wake}, switch back” returns to the last one.`),
@@ -929,15 +947,87 @@ const PERMISSIONS = [
   ["use_vrcx", "Use VRCX for pictures and upload dates",
     "Reads VRCX's database (your VRCX data isn't changed) and downloads avatar pictures from VRChat."],
 ];
-const found = vrcx => vrcx.path ? "VRCX database: " + vrcx.path
-  : vrcx.installed ? "VRCX is on this PC."
-  : "VRCX wasn't found. If you have it, you can choose its database on the Permissions page.";
+
+// Presets, names and voice names as a file. docs/portable-format.md says what is in it.
+function setupCard() {
+  const note = el("div", {className: "muted"});
+  const show = work => work.catch(e => { note.textContent = String(e.message || e); });
+  const one = [S.avatar?.loaded ? S.avatar : null, editing].filter(Boolean);
+  const which = el("select", {ariaLabel: "What to export"}, ...options([["", "Everything"],
+    ...new Map(one.map(a => [a.id, `Only ${a.name}`]))], ""));
+  return el("div", {className: "card narrow"},
+    el("b", {textContent: "Presets and names"}),
+    el("p", {className: "muted", textContent: "Share or back up your presets, toggle names and avatar voice names. Your settings and messages stay out of the file."}),
+    el("div", {className: "inline"}, which,
+      el("button", {textContent: "Export…", onclick: () => show(api.export_setup(which.value).then(text => {
+        note.textContent = text && dirty ? text + ". Your unsaved edits aren't in it." : text;
+      }))}),
+      el("button", {textContent: "Import…", onclick: () => show(api.read_setup().then(found => {
+        note.textContent = "";
+        if (found) importSetup(found);
+      }))})),
+    note);
+}
+const SETUP_PARTS = [["aliases", "Avatar voice names"], ["controls", "Toggles"], ["presets", "Presets"],
+  ["menus", "Menu names"], ["renames", "Toggle names for all avatars"], ["layouts", "Avatar layouts"]];
+// What the file wanted and didn't get, in words.
+const setupLeftOut = ({reserved, clashing, automatic}) => [
+  reserved && `Left out ${reserved} because V2OSC's own commands use those words.`,
+  clashing && `Left out ${clashing} because they would change what your own phrases do.`,
+  automatic && `Left out ${automatic} because your Automatic page uses that preset name, so it would run by itself.`,
+].filter(Boolean);
+function importSetup({file, summary}) {
+  let mode = "keep", done = false;
+  const {counts, avatars, added, conflicts} = summary;
+  const line = text => el("p", {textContent: text});
+  const problem = el("div", {className: "warn"});
+  const go = el("button", {className: "main", textContent: "Import", onclick: async () => {
+    go.disabled = cancel.disabled = true;
+    try {
+      const {summary: result, backup, paused} = await api.apply_setup(file, mode);
+      done = true;
+      box.replaceChildren(el("h1", {textContent: "Imported"}),
+        line(`Added ${result.added}` + (result.conflicts ? mode === "replace" ? `, replaced ${result.conflicts}.` : `, kept ${result.conflicts} of yours.` : ".")),
+        ...setupLeftOut(result).map(line),
+        paused ? line("Listening is paused. Press Resume to go on.") : "",
+        backup ? line(`Your old profile is saved as ${backup} in %LOCALAPPDATA%\\V2OSC-Rust.`) : "",
+        el("div", {className: "pickfoot"}, el("button", {className: "main", textContent: "Close", onclick: () => box.close()})));
+    } catch (e) {
+      problem.textContent = `Couldn't import: ${e.message || e}. Nothing was changed.`;
+      cancel.disabled = false;
+      allow();
+    }
+  }});
+  const allow = () => { go.disabled = !added && !(mode === "replace" && conflicts); };
+  const cancel = el("button", {textContent: "Cancel", onclick: () => box.close()});
+  const box = el("dialog", {id: "import-setup"},
+    el("h1", {textContent: "Import presets and names"}),
+    line(`This file covers ${avatars} avatar${avatars === 1 ? "" : "s"}.` + (added || conflicts ? "" : " There's nothing new in it.")),
+    ...SETUP_PARTS.filter(([key]) => counts[key].added || counts[key].conflicts).map(([key, name]) =>
+      el("div", {className: "set"}, el("span", {textContent: name}),
+        muted([counts[key].added && `${counts[key].added} new`, counts[key].conflicts && `${counts[key].conflicts} different from yours`].filter(Boolean).join(", ")))),
+    ...setupLeftOut(summary).map(line),
+    conflicts ? el("div", {className: "set"}, el("span", {textContent: "Where they differ"}),
+      el("select", {ariaLabel: "Where they differ", onchange: e => { mode = e.target.value; allow(); }},
+        ...options([["keep", "Keep mine"], ["replace", "Replace matching"]], mode))) : null,
+    line("Your profile is backed up first." + (dirty ? " Your unsaved edits will be lost." : "")),
+    problem,
+    el("div", {className: "pickfoot"}, cancel, go));
+  // Every page still shows the old setup, so start afresh.
+  box.onclose = () => { box.remove(); if (done) location.reload(); };
+  box.oncancel = e => { if (cancel.disabled && !done) e.preventDefault(); };
+  allow();
+  document.body.append(box);
+  box.showModal();
+}
 
 async function permissionsPage() {
   const vrcx = await api.vrcx_status();
+  const vrcxd = api.vrcxd_status();
   const problem = el("div", {className: "warn"});
   const choose = async forget => {
     const message = await api.choose_vrcx(forget);
+    if (message == null) return;
     if (message) { problem.textContent = message; return; }
     Object.keys(pics).forEach(id => delete pics[id]);
     await draw();
@@ -948,6 +1038,7 @@ async function permissionsPage() {
       el("b",{textContent:"Python settings"}),
       el("p",{className:"muted",textContent:api.importedFrom ? "Imported from "+api.importedFrom : "Choose the folder containing settings.json and avatars. The original files stay untouched."}),
       el("button",{textContent:"Import Python settings…",onclick:()=>api.importPython().catch(e=>problem.textContent=String(e))})),
+    setupCard(),
     el("div", {className: "card narrow"}, ...PERMISSIONS.map(([key, name, note]) =>
       el("div", {className: "set"},
         el("div", {className: "grow"}, el("div", {textContent: name}), el("div", {className: "muted", textContent: note})),
@@ -957,9 +1048,18 @@ async function permissionsPage() {
         }, name)))),
     el("div", {className: "card narrow"}, el("div", {className: "set"},
       el("div", {className: "grow"}, el("div", {textContent: "VRCX location"}),
-        el("div", {className: "muted", textContent: S.settings.use_vrcx && !vrcx.path ? "No database found. Choose it below." : found(vrcx)})),
+        el("div", {className: "warn", textContent: vrcx.problem || ""}),
+        el("div", {className: "muted", textContent: !S.settings.use_vrcx || vrcx.path ? vrcx.text : vrcx.problem ? "" : "No database found. Choose it here."})),
       el("button", {textContent: "Choose file…", disabled: !S.settings.use_vrcx, onclick: () => choose(false)}),
       el("button", {textContent: "Find automatically", disabled: !S.settings.use_vrcx || !vrcx.chosen, onclick: () => choose(true)}))),
+    ...(vrcxd.origin || vrcxd.problem ? [el("div", {className: "card narrow"}, el("div", {className: "set"},
+      el("div", {className: "grow"}, el("div", {textContent: "Use VRCXD for avatar authors and last worn dates"}),
+        el("div", {className: "muted", textContent: vrcxd.problem ? "Can't use it. " + vrcxd.problem + "."
+          : `Reads your avatar list from ${vrcxd.origin}. Nothing there is changed.`}),
+        el("div", {className: "muted", id: "vrcxd-note", textContent: vrcxd.note})),
+      vrcxd.origin ? switcher(S.settings.use_vrcxd, on => {
+        setSetting("use_vrcxd", on).then(() => { const reading = on && readVrcxd(); draw(); return reading; });
+      }, "Use VRCXD") : null))] : []),
     problem];
 }
 
@@ -978,7 +1078,7 @@ async function showWelcome() {
     ...PERMISSIONS.map(([key, name, note]) => {
       ticks[key] = el("input", {type: "checkbox", id: "allow-" + key, checked: S.settings[key]});
       return el("label", {className: "allow"}, ticks[key], el("span", {}, el("div", {textContent: name}),
-        el("div", {className: "muted", textContent: note + (key === "use_vrcx" ? " " + found(vrcx) : "")})));
+        el("div", {className: "muted", textContent: note + (key === "use_vrcx" ? " " + (vrcx.problem || vrcx.text) : "")})));
     }),
     line("Both are optional, and you can change them later on the Permissions page."),
     el("div", {className: "set"},
@@ -1039,6 +1139,7 @@ async function show(p) {
     const list = await api.avatars();
     if (request !== opening) return;
     avatarList = list;
+    readVrcxd();
   }
   if (p === "edit" || p === "presets") {
     // Moving between Edit and Presets keeps the avatar you picked. Coming from
@@ -1049,6 +1150,9 @@ async function show(p) {
   showPage(p);
 }
 
+const rivalBar = el("div", {id: "rival", className: "warn", role: "alert"});
+let rivalText = "";
+$("#typed").after(rivalBar);
 async function refresh() {
   S = await api.state();
   if (!widths) {  // once: after this the window itself is what changes them
@@ -1065,6 +1169,11 @@ async function refresh() {
     + (S.status.port ? " · " + S.status.port : "");
   $("#phrase").placeholder = S.settings.wake + ", hat on";
   $("#pause").textContent = S.settings.listening ? "Pause" : "Resume";
+  if (rivalText !== S.status.rival) {
+    rivalText = S.status.rival;
+    rivalBar.replaceChildren(...rivalText ? [el("span", {textContent: rivalText}),
+      el("button", {textContent: "Listen anyway", title: "Until you close V2OSC", onclick: () => api.listen_anyway().then(refresh)})] : []);
+  }
   $("#version").textContent = `v${S.release}`;
   $("#credit").textContent = ` · Rust edition`;
   if ($("#notice")) $("#notice").textContent = S.notice;

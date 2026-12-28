@@ -220,6 +220,9 @@ input[type=number]:disabled{opacity:.4}
 #picker{width:min(720px,calc((100vw - 32px) / var(--zoom)));height:min(540px,calc((100vh - 32px) / var(--zoom)));max-width:none;max-height:none;padding:16px;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:12px}
 #picker[open]{display:flex;flex-direction:column;gap:10px}
 #picker::backdrop{background:rgba(0,0,0,.6)}
+#import-setup{width:min(460px,calc((100vw - 32px) / var(--zoom)));max-width:none;max-height:calc((100vh - 32px) / var(--zoom));overflow:auto;padding:18px 20px 14px;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:12px;line-height:1.5;overflow-wrap:anywhere}
+#import-setup::backdrop{background:rgba(0,0,0,.6)}
+#import-setup .pickfoot{justify-content:flex-end;margin-top:12px}
 .picktop{display:flex;gap:8px;flex-wrap:wrap}
 .picktop input{flex:1;min-width:150px}
 .picktop button.on{border-color:var(--accent)}
@@ -280,5 +283,7 @@ input[type=number]:disabled{opacity:.4}
 }
 
 #typed{display:flex;gap:8px;align-items:center;padding:10px 20px;border-bottom:1px solid var(--line)}
+#rival:not(:empty){display:flex;gap:12px;align-items:center;justify-content:space-between;padding:8px 20px;margin:0;border-bottom:1px solid var(--line)}
+#rival button{flex:none}
 #phrase{min-width:90px;width:32%}
 #message{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px}

@@ -1,4 +1,13 @@
-export function audioEngine(invoke, settings, providers, words, interpret, generation, report) {
+export function audioEngine(
+  invoke,
+  settings,
+  providers,
+  words,
+  interpret,
+  generation,
+  report,
+  claim = { take: async () => true, release() {} },
+) {
   let warn = [],
     stream,
     context,
@@ -71,6 +80,7 @@ export function audioEngine(invoke, settings, providers, words, interpret, gener
   }
   function stop() {
     epoch++;
+    claim.release();
     stream?.getTracks().forEach((t) => t.stop());
     context?.close().catch(() => {});
     stream = context = stopCapture = null;
@@ -85,6 +95,8 @@ export function audioEngine(invoke, settings, providers, words, interpret, gener
     manual = once;
     mic = "Starting microphone…";
     try {
+      // Record is deliberate, so only continuous listening has to be alone.
+      if (!once && !(await claim.take())) return;
       await list();
       if (epoch !== ticket) return;
       const input = find("audioinput", settings.mic);

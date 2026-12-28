@@ -7,19 +7,18 @@ use reqwest::{
 use serde_json::{Value, json};
 use std::{env, time::Duration};
 
-fn setting(key: &str, default: &str) -> String {
+pub fn setting(key: &str, default: &str) -> String {
     env::var(format!("V2OSC_{key}")).unwrap_or_else(|_| default.into())
 }
-fn endpoint(speech: bool) -> Result<(Url, bool, String)> {
-    let key = if speech { "TTS" } else { "STT" };
+/// The server set in V2OSC_<key>_URL. Tokens go there, so plain HTTP must stay on this PC.
+pub fn origin(key: &str) -> Result<Url> {
     let url = setting(&format!("{key}_URL"), "");
-    let mut base =
-        Url::parse(&url).map_err(|_| format!("Set V2OSC_{key}_URL to a server origin"))?;
+    let base = Url::parse(&url).map_err(|_| format!("Set V2OSC_{key}_URL to a server origin"))?;
     if base.scheme() != "https"
         && !(base.scheme() == "http"
             && matches!(base.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")))
     {
-        return Err("Use HTTPS or loopback HTTP for speech".into());
+        return Err(format!("Use HTTPS or loopback HTTP for V2OSC_{key}_URL"));
     }
     if base.path() != "/"
         || base.query().is_some()
@@ -29,6 +28,11 @@ fn endpoint(speech: bool) -> Result<(Url, bool, String)> {
     {
         return Err("Expected a server origin without a path or credentials".into());
     }
+    Ok(base)
+}
+fn endpoint(speech: bool) -> Result<(Url, bool, String)> {
+    let key = if speech { "TTS" } else { "STT" };
+    let mut base = origin(key)?;
     let worker = match setting(&format!("{key}_API"), "openai").as_str() {
         "vrcxd" => true,
         "openai" => false,
@@ -49,7 +53,7 @@ pub fn settings() -> Value {
             .map(|(u, _, _)| u.to_string())
             .unwrap_or_default()
     };
-    json!({"stt":display(false),"tts":display(true),"localWhisper":crate::whisper::available()})
+    json!({"stt":display(false),"tts":display(true),"localWhisper":crate::whisper::available(),"vrcxd":crate::vrcxd::display()})
 }
 fn request(url: Url, token: String) -> Result<reqwest::RequestBuilder> {
     let client = Client::builder()

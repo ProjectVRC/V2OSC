@@ -75,6 +75,9 @@ test("desktop bridge handles commands, automatic presets, manual overrides and c
     switch (method) {
       case "python_profile":
         return { importedFrom: "fixture", settings: { theme: "forest" }, aliases: { a: "Fox" } };
+      case "rivals":
+        assert.equal(args.listening, false);
+        return { rival: null };
       case "import_profile":
         assert.equal(args.first, true);
         Object.assign(profile, args.value);

@@ -4,6 +4,9 @@ import { editor, active, shown, saveSetup, changes, clashes, enabledPresets } fr
 import { normalize, match, words } from "./commands.js";
 import { actions } from "./actions.js";
 import { audioEngine } from "./audio.js";
+import { voiceClaim, rivalMessage } from "./rivals.js";
+import { catalog } from "./catalog.js";
+import { exportSetup, readSetup, mergeSetup } from "./portable.js";
 
 const { invoke } = window.__TAURI__.core;
 const providers = await invoke("settings");
@@ -65,6 +68,13 @@ if (settings.sttOrigin !== providers.stt) {
 if (settings.ttsOrigin !== providers.tts) settings.feedback = false;
 settings.sttOrigin = providers.stt;
 settings.ttsOrigin = providers.tts;
+const vrcxdOrigin = providers.vrcxd?.origin || "";
+settings.use_vrcxd = settings.use_vrcxd === true && settings.vrcxdOrigin === vrcxdOrigin;
+settings.vrcxdOrigin = vrcxdOrigin;
+const vrcxd = catalog(
+  () => invoke("vrcxd_avatars"),
+  () => !!vrcxdOrigin && settings.use_vrcxd,
+);
 const log = [],
   restores = new Map(),
   pending = new Map(),
@@ -104,6 +114,15 @@ function remember(fn) {
   history.length = Math.min(20, history.length);
 }
 const game = actions(data, db, invoke, () => live, remember, note);
+let rival = "";
+const claim = voiceClaim(invoke, (name, started) => {
+  audio.stop();
+  settings.listening = false;
+  expiredAt = 0;
+  awake = 0;
+  rival = rivalMessage(name, started);
+  note(rival);
+});
 const audio = audioEngine(
   invoke,
   settings,
@@ -112,6 +131,7 @@ const audio = audioEngine(
   interpret,
   () => live.generation,
   error,
+  claim,
 );
 const current = (id) => id === live.avatar;
 const available = (id) => {
@@ -119,20 +139,39 @@ const available = (id) => {
 };
 const byId = async () => {
   try {
-    avatars = await invoke("scan");
+    avatars = vrcxd.named(await invoke("scan"));
     cache = null;
   } catch (e) {
     error(e);
   }
 };
+let vrcxRead = 0,
+  choosing = false;
 async function database() {
+  const turn = ++vrcxRead;
+  let result = {};
   try {
-    vrcx = await invoke("database", { choose: false });
+    result = await invoke("database", { choose: false });
   } catch (e) {
-    vrcx = {};
     error(e);
   }
+  // A slow read must not bring back what a newer one has replaced.
+  if (turn === vrcxRead) vrcx = result;
 }
+// VRCX's rows cover only the avatars known when it was read, so a new one needs another read.
+async function rescan() {
+  const known = new Set(avatars.map((a) => a.id));
+  await byId();
+  if (settings.use_vrcx && avatars.some((a) => !known.has(a.id))) await database();
+}
+const vrcxText = () => {
+  if (vrcx.path) return "VRCX database: " + vrcx.path;
+  if (!vrcx.installed)
+    return "VRCX wasn't found. If you have it, you can choose its database on the Permissions page.";
+  return settings.use_vrcx
+    ? "VRCX is on this PC, but its database wasn't found. You can choose it on the Permissions page."
+    : "VRCX is on this PC.";
+};
 await byId();
 await database();
 let sequence = 0;
@@ -231,7 +270,7 @@ async function poll() {
       await persist();
     }
     pending.clear();
-    await byId();
+    await rescan();
   } else {
     for (const [addr, val] of Object.entries(live.values))
       if (prev.values[addr] !== val) {
@@ -432,6 +471,33 @@ const safe =
       return error(e);
     }
   };
+const library = () =>
+  avatars
+    .map((a) => ({
+      id: a.id,
+      name: a.name,
+      voice: aliases(a.id).join(", "),
+      uploaded: "",
+      updated: "",
+      suggestion: normalize(a.name),
+      saved: !!db.setups[a.id],
+      ...vrcxd.extras(a.id),
+      ...vrcx.rows?.[a.id],
+    }))
+    .sort((a, b) => !!b.voice - !!a.voice);
+// Early builds kept voice names outside the profile. Without them an import would hide yours.
+const complete = () => {
+  const old = Object.keys(localStorage)
+    .filter((k) => k.startsWith("alias:"))
+    .map((k) => [k.slice(6), localStorage.getItem(k)]);
+  return { ...db, aliases: { ...Object.fromEntries(old), ...db.aliases } };
+};
+// An import may not take these phrases, also not from a group that is switched off right now.
+const reserved = (cmd) =>
+  !!game.lookup(cmd) ||
+  ["undo", "switch back", "stop listening", "stay awake", "stay awake off", "say"].includes(cmd) ||
+  cmd.startsWith("say ");
+const merge = (file, mode) => mergeSetup(complete(), file, mode, { avatars, reserved });
 let nextScan = 0;
 const api = {
   importedFrom: db.importedFrom,
@@ -452,11 +518,49 @@ const api = {
     await invoke("import_profile", { value, first: false });
     location.reload();
   },
+  // Everything, or only what one avatar uses. "" when the dialog was cancelled.
+  async export_setup(id) {
+    if (id && !avatar(id)) throw Error("That avatar's file can't be read. Switch to it in VRChat first.");
+    const { file, left } = exportSetup(complete(), id ? avatar(id) : null);
+    const path = await invoke("portable_export", { text: JSON.stringify(file, null, 2) });
+    if (!path) return "";
+    return `Saved ${path}` + (left ? `. Left out ${left} that can't be shared` : "");
+  },
+  // Null when the dialog was cancelled. Nothing changes until apply_setup.
+  async read_setup() {
+    const text = await invoke("portable_import");
+    if (text == null) return null;
+    const file = readSetup(text);
+    return { file, summary: merge(file, "keep").summary };
+  },
+  // The page has to reload afterwards, as it still shows the old setup.
+  async apply_setup(file, mode) {
+    const keys = ["aliases", "menus", "renames", "shared", "presets", "setups"];
+    const pick = (from) => Object.fromEntries(keys.map((k) => [k, from[k]]));
+    const old = pick(db);
+    const { db: merged, summary } = merge(file, mode);
+    if (!summary.changed) return { summary, backup: null, paused: false };
+    Object.assign(db, pick(merged));
+    cache = null;
+    try {
+      const backup = await invoke("portable_apply", { value: db });
+      const paused = settings.listening;
+      audio.stop();
+      settings.listening = false;
+      expiredAt = 0;
+      awake = 0;
+      return { summary, backup, paused };
+    } catch (e) {
+      Object.assign(db, old);
+      cache = null;
+      throw e;
+    }
+  },
   async state() {
     await poll();
     if (live.avatar && !avatar(live.avatar) && Date.now() > nextScan) {
       nextScan = Date.now() + 5000;
-      await byId();
+      await rescan();
     }
     const a = avatar(live.avatar),
       v = view();
@@ -473,36 +577,44 @@ const api = {
       log,
       clashes: clashes(v),
       live: game.live(),
-      status: { game: !!live.avatar, port: live.error, warn: [], ...audio.status() },
+      status: { game: !!live.avatar, port: live.error, rival, warn: [],...audio.status() },
       defaults: [audio.system("audioinput"), audio.system("audiooutput")],
     };
   },
   async avatars() {
     await byId();
     await database();
-    return avatars
-      .map((a) => ({
-        id: a.id,
-        name: a.name,
-        voice: aliases(a.id).join(", "),
-        uploaded: "",
-        updated: "",
-        suggestion: normalize(a.name),
-        saved: !!db.setups[a.id],
-        ...vrcx.rows?.[a.id],
-      }))
-      .sort((a, b) => !!b.voice - !!a.voice);
+    return library();
   },
+  // The list again once VRCXD has something new, else null. Nothing waits for this.
+  async vrcxd_refresh() {
+    if (!(await vrcxd.refresh())) return null;
+    avatars = vrcxd.named(avatars);
+    cache = null;
+    return library();
+  },
+  vrcxd_status: () => ({ origin: "", problem: "", ...providers.vrcxd, note: vrcxd.note(avatars) }),
   picture: async (id) =>
     settings.use_vrcx ? invoke("thumbnail", { id, url: vrcx.rows?.[id]?.url || "" }) : null,
-  vrcx_status: async () => ({ ...vrcx, chosen: !!settings.vrcx_path }),
+  vrcx_status: async () => ({ ...vrcx, chosen: !!settings.vrcx_path, text: vrcxText() }),
+  // "" when saved, null when nothing was chosen, otherwise why the old choice was kept.
   async choose_vrcx(forget) {
-    const path = forget ? "" : await invoke("database", { choose: true });
-    if (path == null) return "";
-    settings.vrcx_path = path;
-    await persist();
+    if (choosing) return null;
+    choosing = true;
+    const old = settings.vrcx_path;
+    try {
+      const path = forget ? "" : await invoke("database", { choose: true });
+      if (path == null) return null;
+      settings.vrcx_path = path;
+      await persist();
+    } catch (e) {
+      settings.vrcx_path = old;
+      return String(e.message || e);
+    } finally {
+      choosing = false;
+    }
     await database();
-    return vrcx.path ? "" : "Database unavailable";
+    return "";
   },
   editor: async (id) => editor(avatar(id), db),
   defaults: async (id) => defaults(avatar(id), db.menus),
@@ -628,11 +740,16 @@ const api = {
   async clear_log() {
     log.length = 0;
   },
+  async listen_anyway() {
+    claim.insist();
+    return api.set_setting("listening", true);
+  },
   async set_setting(key, value) {
     if (key === "wake" && !normalize(value)) return false;
     if (settings[key] === value) return true;
     settings[key] = value;
-    if (key === "mic" || key === "speaker") notice = "";
+    if (key === "listening") rival = "";
+    if (key === "mic"|| key === "speaker") notice = "";
     if (
       ["wake", "mode", "mic", "listening", "remote", "retryRemote", "whisper", "forever"].includes(key)
     ) {
@@ -646,7 +763,8 @@ const api = {
     )
       await audio.start();
     if (key === "use_vrcx") await database();
-    if (key === "fix_files") await byId();
+    // Switching VRCXD off takes its names away again.
+    if (key === "fix_files" || key === "use_vrcxd") await byId();
     return true;
   },
 };

@@ -13,7 +13,7 @@ fn data() -> Result<PathBuf> {
     fs::create_dir_all(&p).map_err(|e| e.to_string())?;
     Ok(p)
 }
-fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
     tmp.write_all(bytes)?;
     tmp.as_file().sync_all()?;
@@ -36,29 +36,37 @@ pub fn profile(value: Option<Value>) -> Result<Value> {
         Err(e) => Err(e.to_string()),
     }
 }
-#[tauri::command]
-pub fn import_profile(value: Value, first: bool) -> Result<()> {
+/// Copies the profile, if there is one, beside itself. Returns the copy's name.
+pub fn backup(prefix: &str) -> Result<Option<String>> {
     let root = data()?;
     let path = root.join("profile.json");
+    if !path.exists() {
+        return Ok(None);
+    }
+    let mut backup = tempfile::Builder::new()
+        .prefix(prefix)
+        .suffix(".json")
+        .tempfile_in(root)
+        .map_err(|e| e.to_string())?;
+    let raw = fs::read(&path).map_err(|e| e.to_string())?;
+    backup
+        .write_all(&raw)
+        .and_then(|_| backup.as_file().sync_all())
+        .map_err(|e| e.to_string())?;
+    let (_, kept) = backup.keep().map_err(|e| e.to_string())?;
+    Ok(kept
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned()))
+}
+#[tauri::command]
+pub fn import_profile(value: Value, first: bool) -> Result<()> {
     if !value["importedFrom"].is_string() {
         return Err("Invalid import".into());
     }
-    if path.exists() {
-        if first {
-            return Err("A Rust profile already exists".into());
-        }
-        let mut backup = tempfile::Builder::new()
-            .prefix("before-import-")
-            .suffix(".json")
-            .tempfile_in(root)
-            .map_err(|e| e.to_string())?;
-        let raw = fs::read(&path).map_err(|e| e.to_string())?;
-        backup
-            .write_all(&raw)
-            .and_then(|_| backup.as_file().sync_all())
-            .map_err(|e| e.to_string())?;
-        backup.keep().map_err(|e| e.to_string())?;
+    if first && data()?.join("profile.json").exists() {
+        return Err("A Rust profile already exists".into());
     }
+    backup("before-import-")?;
     profile(Some(value)).map(|_| ())
 }
 fn enabled(key: &str) -> bool {
@@ -113,58 +121,6 @@ pub fn repair(root: &Path, file: &Path, raw: &str) -> Option<String> {
     Some(fixed)
 }
 
-fn db_path() -> Option<PathBuf> {
-    let p = profile(None).ok()?;
-    if p["settings"]["use_vrcx"] != true {
-        return None;
-    }
-    let dir = PathBuf::from(std::env::var_os("APPDATA")?).join("VRCX");
-    let config: Value = fs::read_to_string(dir.join("VRCX.json"))
-        .ok()
-        .and_then(|s| serde_json::from_str(s.trim_start_matches('\u{feff}')).ok())
-        .unwrap_or_default();
-    [
-        p["settings"]["vrcx_path"].as_str().map(PathBuf::from),
-        config["VRCX_DatabaseLocation"].as_str().map(PathBuf::from),
-        Some(dir.join("VRCX.sqlite3")),
-    ]
-    .into_iter()
-    .flatten()
-    .find(|p| p.is_absolute() && !p.to_string_lossy().starts_with(['\\', '/']) && p.is_file())
-}
-#[tauri::command]
-pub fn database(choose: bool) -> Result<Value> {
-    if choose && enabled("use_vrcx") {
-        return Ok(rfd::FileDialog::new()
-            .add_filter("VRCX", &["sqlite3", "db", "sqlite"])
-            .pick_file()
-            .map(|p| json!(p))
-            .unwrap_or_default());
-    }
-    let mut rows = json!({});
-    let path = db_path();
-    if let Some(ref p) = path {
-        let db =
-            rusqlite::Connection::open_with_flags(p, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-                .map_err(|e| e.to_string())?;
-        let mut q = db
-            .prepare("SELECT id,created_at,updated_at,thumbnail_image_url FROM cache_avatar")
-            .map_err(|e| e.to_string())?;
-        let records = q
-            .query_map([], |r| {
-                let get = |i: usize| r.get::<_, String>(i).unwrap_or_default();
-                Ok((
-                    get(0),
-                    json!({"uploaded":get(1),"updated":get(2),"url":get(3)}),
-                ))
-            })
-            .map_err(|e| e.to_string())?;
-        for (id, item) in records.flatten() {
-            rows[id] = item
-        }
-    }
-    Ok(json!({"path":path,"rows":rows,"installed":path.is_some()}))
-}
 fn allowed(u: &reqwest::Url) -> bool {
     u.scheme() == "https" && u.host_str().is_some_and(|h| h.ends_with(".vrchat.cloud"))
 }
@@ -245,54 +201,6 @@ fn collect(node: &Value, map: &mut HashMap<String, Value>) {
         }
     }
 }
-#[cfg(windows)]
-fn ports() -> Vec<u16> {
-    use std::os::windows::process::CommandExt;
-    let run = |name: &str, args: &[&str]| {
-        let path = PathBuf::from(std::env::var_os("SystemRoot")?)
-            .join("System32")
-            .join(name);
-        let out = std::process::Command::new(path)
-            .args(args)
-            .creation_flags(0x08000000)
-            .output()
-            .ok()?;
-        Some(String::from_utf8_lossy(&out.stdout).into_owned())
-    };
-    let list = run(
-        "tasklist.exe",
-        &["/FO", "CSV", "/NH", "/FI", "IMAGENAME eq VRChat.exe"],
-    )
-    .unwrap_or_default();
-    let pids: Vec<_> = list
-        .lines()
-        .filter_map(|l| {
-            let mut it = l.split('"');
-            it.nth(1)?
-                .eq_ignore_ascii_case("vrchat.exe")
-                .then(|| it.nth(1))
-                .flatten()
-        })
-        .collect();
-    if pids.is_empty() {
-        return vec![];
-    }
-    run("netstat.exe", &["-ano", "-p", "tcp"])
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|l| {
-            let cols: Vec<_> = l.split_whitespace().collect();
-            if cols.len() != 5 || cols[3] != "LISTENING" || !pids.contains(&cols[4]) {
-                return None;
-            }
-            cols[1].rsplit(':').next()?.parse().ok()
-        })
-        .collect()
-}
-#[cfg(not(windows))]
-fn ports() -> Vec<u16> {
-    vec![]
-}
 pub fn poll(live: Arc<Mutex<Live>>) {
     std::thread::spawn(move || {
         let Ok(client) = reqwest::blocking::Client::builder()
@@ -307,7 +215,7 @@ pub fn poll(live: Arc<Mutex<Live>>) {
         loop {
             let before = live.lock().unwrap().clone();
             misses += 1;
-            for port in ports() {
+            for port in ports::vrchat() {
                 let Ok(resp) = client.get(format!("http://127.0.0.1:{port}/")).send() else {
                     continue;
                 };
@@ -385,20 +293,8 @@ mod tests {
         let file = root.join("avtr_abc.json");
         let raw = r#"{"id":"avtr_abc","name":"A#B","parameters":[{"name":"Hat","input":{"address":"/avatar/parameters/#Hat","type":"Bool"}}]}"#;
         fs::write(&file, raw).unwrap();
-        let path = root.join("example.sqlite3");
-        let db = rusqlite::Connection::open(&path).unwrap();
-        db.execute_batch("CREATE TABLE cache_avatar(id TEXT,created_at TEXT,updated_at TEXT,thumbnail_image_url TEXT); INSERT INTO cache_avatar VALUES ('avtr_abc','first','last','');").unwrap();
-        drop(db);
         assert!(repair(&root, &file, raw).is_none());
-        assert!(database(false).unwrap()["rows"]["avtr_abc"].is_null());
-        profile(Some(
-            json!({"settings":{"fix_files":true,"use_vrcx":true,"vrcx_path":path}}),
-        ))
-        .unwrap();
-        assert_eq!(
-            database(false).unwrap()["rows"]["avtr_abc"]["updated"],
-            "last"
-        );
+        profile(Some(json!({"settings":{"fix_files":true}}))).unwrap();
         let fixed = repair(&root, &file, raw).unwrap();
         assert!(fixed.contains("A#B") && fixed.contains("/avatar/parameters/Hat"));
         let backup = fs::read_dir(data().unwrap().join("backups"))

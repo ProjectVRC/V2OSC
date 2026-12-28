@@ -20,6 +20,9 @@ Install Rust with the MSVC toolchain, Visual Studio C++ build tools, CMake, LLVM
 - Edit toggles lets you rename controls and menus, add aliases, use the in-game picker, and link additional parameters. Save commits the editor and preset changes together. Presets can capture known current values, include multiple typed changes and apply across avatars. Say “Computer, undo” to restore known previous values.
 - VRChat controls the camera, size, mute, safe mode and optional movement commands. Configure “Computer, say …” shortcuts and announcements in Chatbox. Automatic can run presets on AFK, seated and mute transitions, even while listening is paused.
 - Permissions controls read-only VRCX database access, VRChat thumbnail downloads and optional colour-coded OSC file repairs. Originals are saved in `%LOCALAPPDATA%\V2OSC-Rust\backups`. Switch avatars after a repair so VRChat reloads the edited file.
+- V2OSC finds VRCX's database by itself, including a moved one. You can choose another file on Permissions. It is checked before it is saved. V2OSC opens it read-only, also while VRCX is running.
+- Permissions → Presets and names exports presets, control names and avatar voice names to one JSON file you can share or keep as a backup. Settings, chat messages and Automatic rules stay out. Importing shows what is new, keeps yours unless you choose Replace matching, and first saves `%LOCALAPPDATA%\V2OSC-Rust\before-setup-import-*.json`. See [the format](docs/portable-format.md).
+- Only one program should take voice commands, or each toggle flips twice. If VRCXD's PC agent or another V2OSC is already listening, Resume says so and stays paused. “Listen anyway” overrides this until you close V2OSC. V2OSC also pauses if one starts later. Other programs can join in through [the voice claim](docs/voice-owner.md).
 - The Rust edition keeps settings in `%LOCALAPPDATA%\V2OSC-Rust\profile.json`. It can import Python profiles without writing to the source folder. Activity and undo history are session-only.
 
 ## Import a Python profile
@@ -52,6 +55,16 @@ cargo run --locked
 | V2OSC_TTS_API | /v1/audio/speech, PCM output | /v1/speak, PCM output |
 
 Set either API variable to `vrcxd` to use that contract. Set `V2OSC_STT_TOKEN` and `V2OSC_TTS_TOKEN` independently for bearer authentication. The VRCXD voice worker serves transcription. Its proxy needs a separate synthesizer for /v1/speak. Use a voice token authorized for the endpoint. Both adapters send English mono 16 kHz signed 16-bit audio for transcription and request Kokoro voice `af_heart` with raw mono 24 kHz signed 16-bit little-endian output for playback.
+
+## Optional VRCXD avatar details
+
+With your own [VRCXD](https://github.com/hhvrc/VRCXD) server, the Avatars page can show authors, last worn dates and favorites. It is off by default and V2OSC works fully without it.
+
+1. On the server, set `VRCX__MCP__ENABLED=true`, then create a token for your account under **Assistant access (MCP)** in VRCXD's settings. The token is read-only, covers that one account and can be revoked.
+2. Before launching V2OSC, set `V2OSC_VRCXD_URL` to the server origin (HTTPS, or HTTP on loopback, no path) and `V2OSC_VRCXD_TOKEN` to the token. Only tokens starting with `vrcxd_mcp_` are accepted, so a full server token is refused.
+3. Turn it on under **Permissions**.
+
+V2OSC only reads your avatar list. The token stays in the Rust process, and a changed server address needs a new approval.
 
 ## Windows packaging and tests
 

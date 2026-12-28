@@ -5,7 +5,12 @@ mod game;
 mod integration;
 mod legacy;
 mod offline;
+mod portable;
+mod ports;
+mod rivals;
 mod speech;
+mod vrcx;
+mod vrcxd;
 mod whisper;
 use rosc::{OscMessage, OscPacket, OscType};
 use serde::{Deserialize, Serialize};
@@ -154,10 +159,12 @@ fn osc_port(listen: bool) -> (std::net::Ipv4Addr, u16) {
 }
 fn listen(live: Arc<Mutex<Live>>) {
     let Ok(socket) = UdpSocket::bind(osc_port(true)) else {
-        live.lock().unwrap().error = format!(
-            "Cannot listen on UDP {}. Using OSCQuery when available.",
-            osc_port(true).1
-        );
+        let port = osc_port(true).1;
+        let owner = rivals::udp_owner(port)
+            .map(|name| format!(", {name} is using it"))
+            .unwrap_or_default();
+        live.lock().unwrap().error =
+            format!("Cannot listen on UDP {port}{owner}. Using OSCQuery when available.");
         return;
     };
     std::thread::spawn(move || {
@@ -249,7 +256,7 @@ fn main() {
             legacy::python_profile,
             integration::import_profile,
             integration::thumbnail,
-            integration::database,
+            vrcx::database,
             game::game,
             offline::offline,
             whisper::local_whisper,
@@ -258,7 +265,12 @@ fn main() {
             controls::send,
             speech::settings,
             speech::transcribe,
-            speech::speak
+            speech::speak,
+            vrcxd::vrcxd_avatars,
+            portable::portable_export,
+            portable::portable_import,
+            portable::portable_apply,
+            rivals::rivals
         ])
         .run(tauri::generate_context!())
         .expect("Failed to run V2OSC");
