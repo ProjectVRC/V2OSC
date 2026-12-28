@@ -24,7 +24,7 @@
 
 # Pictures shown in the README stay in normal git so GitHub can display them.
 # This must come after the *.png rule above.
-showcase/shots/*.png -filter -diff -merge -text
+python/showcase/shots/*.png -filter -diff -merge -text
 
 # Speech model files, if one is ever committed
 *.bin  filter=lfs diff=lfs merge=lfs -text

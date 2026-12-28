@@ -1,5 +1,10 @@
 # Your own settings and avatar files. They hold VRChat account and avatar IDs: never commit them.
+/python/data*/
+# Left at the top by a checkout from before the Python app moved to python/
 /data*/
+/model/
+/build/
+/release/
 *.sqlite3
 
 # Python
@@ -9,24 +14,24 @@ __pycache__/
 *.py[cod]
 
 # Build output and installers
-/build/
-/release/
-/showcase/*.zip
+/python/build/
+/python/release/
+/python/showcase/*.zip
 
-# Speech models: large, downloaded with scripts/fetch_models.py
-/model/
+# Speech models: large, downloaded with python/scripts/fetch_models.py
+/python/model/
 
 # Private notes and design drafts
-/NOTES.md
-/designs/
-/logos/
-/design/*
-!/design/sounds/
-/design/sounds/*
-!/design/sounds/make_asleep.py
-!/design/sounds/round5/
-/design/sounds/round5/*
-!/design/sounds/round5/make_sounds.py
+/python/NOTES.md
+/python/designs/
+/python/logos/
+/python/design/*
+!/python/design/sounds/
+/python/design/sounds/*
+!/python/design/sounds/make_asleep.py
+!/python/design/sounds/round5/
+/python/design/sounds/round5/*
+!/python/design/sounds/round5/make_sounds.py
 
 # Local tools, secrets and clutter
 .claude/
@@ -37,3 +42,8 @@ __pycache__/
 *.lnk
 Thumbs.db
 desktop.ini
+
+# Rust build output and the speech runtime from prepare-offline.ps1
+/target/
+/gen/
+/runtime/

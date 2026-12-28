@@ -1,0 +1,63 @@
+{
+  "commands": [
+    ["photo", null, "camera", ["take a photo", "take a picture"]],
+    ["timed", null, "camera", ["timed photo", "take a timed photo"]],
+    ["close", null, "camera", ["close camera"]],
+    ["zoom_by", 15, "camera", ["zoom in"]],
+    ["zoom_by", -15, "camera", ["zoom out"]],
+    ["zoom", 45, "camera", ["reset zoom"]],
+    ["zoom", 150, "camera", ["zoom max"]],
+    ["switch", ["LookAtMe", true], "camera", ["look at me on"]],
+    ["switch", ["LookAtMe", false], "camera", ["look at me off"]],
+    ["switch", ["GreenScreen", true], "camera", ["green screen on"]],
+    ["switch", ["GreenScreen", false], "camera", ["green screen off"]],
+    ["switch", ["RemotePlayer", true], "camera", ["show players"]],
+    ["switch", ["RemotePlayer", false], "camera", ["hide players"]],
+    ["switch", ["SmoothMovement", true], "camera", ["smooth camera on"]],
+    ["switch", ["SmoothMovement", false], "camera", ["smooth camera off"]],
+    ["switch", ["Lock", true], "camera", ["lock camera"]],
+    ["switch", ["Lock", false], "camera", ["unlock camera"]],
+    ["grow", 1.25, "size", ["get bigger"]],
+    ["grow", 0.8, "size", ["get smaller"]],
+    ["normal", null, "size", ["reset size"]],
+    ["mute", true, "mute", ["mute"]],
+    ["mute", false, "mute", ["unmute"]],
+    ["button", "panic", "safe", ["panic", "safe mode"]],
+    ["button", "jump", "moves", ["jump"]],
+    ["button", "left", "moves", ["turn left"]],
+    ["button", "right", "moves", ["turn right"]],
+    ["button", "menu", "moves", ["quick menu"]]
+  ],
+  "groups": [
+    ["camera", "Camera", true],
+    ["chat", "Chatbox", true],
+    ["size", "Avatar size", true],
+    ["mute", "Mute and unmute", true],
+    ["safe", "Safe mode", true],
+    ["moves", "Jump, turn and quick menu", false]
+  ],
+  "triggers": [
+    ["afk", "AFK", "You go AFK", "You come back"],
+    ["sit", "Seated", "You sit down", "You stand up"],
+    ["mute", "MuteSelf", "You mute", "You unmute"]
+  ],
+  "buttons": {
+    "panic": ["/input/PanicButton", "Safe mode"],
+    "jump": ["/input/Jump", "Jump"],
+    "left": ["/input/ComfortLeft", "Turn left"],
+    "right": ["/input/ComfortRight", "Turn right"],
+    "menu": ["/input/QuickMenuToggleLeft", "Quick menu"]
+  },
+  "defaults": {
+    "groups": { "camera": true, "chat": true, "size": true, "mute": true, "safe": true, "moves": false },
+    "chat": [],
+    "sound": true,
+    "auto": {
+      "afk": { "start": "", "end": "", "restore": false },
+      "sit": { "start": "", "end": "", "restore": false },
+      "mute": { "start": "", "end": "", "restore": false }
+    },
+    "announce": { "on": false, "hide": false, "nickname": "" },
+    "height": null
+  }
+}

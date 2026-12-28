@@ -61,7 +61,7 @@ def main():
                     os.path.join(ROOT, "app.py")], check=True, cwd=ROOT)
     with open(os.path.join(PROGRAM, "THIRD_PARTY_LICENSES.txt"), "w", encoding="utf-8") as handle:
         handle.write(notices())
-    shutil.copy(os.path.join(ROOT, "LICENSE"), os.path.join(PROGRAM, "LICENSE.txt"))
+    shutil.copy(os.path.join(os.path.dirname(ROOT), "LICENSE"), os.path.join(PROGRAM, "LICENSE.txt"))
     subprocess.run([find_inno(), f"/DVersion={VERSION}", os.path.join(ROOT, "packaging", "V2OSC.iss")], check=True)
 
 

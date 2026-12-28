@@ -3,112 +3,84 @@
 [![CI](https://github.com/ProjectVRC/V2OSC/actions/workflows/ci.yml/badge.svg)](https://github.com/ProjectVRC/V2OSC/actions/workflows/ci.yml)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
-Change your VRChat avatar toggles by talking. V2OSC is a Windows app that listens for a wake word and sends your
-command to VRChat over OSC.
+Windows desktop app for VRChat. The Rust/Tauri 2 edition includes the avatar editor, presets, game actions, chatbox, automatic rules and voice controls. The full Python 2.11.0 app, tests and installer are in [python](python/README.md). Run its commands from that directory. Each app has separate settings. Run one at a time because they listen on the same OSC port.
 
-> "Computer, glasses on."
+## Run the Rust app
 
-![A list of avatar toggles with switches](showcase/shots/toggles.png)
+Install Rust with the MSVC toolchain, Visual Studio C++ build tools, CMake, LLVM with libclang and WebView2. From this folder run `./prepare-offline.ps1` once for local speech, then `cargo run --locked`. The script downloads the Windows x64 Vosk libraries, English Vosk model and Whisper base.en weights and verifies their SHA-256 hashes. The offline installer includes all three. The app embeds the HTML and JavaScript in `web/`. No Python or Node installation is required to run it.
 
-## What it does
+1. Enable OSC in VRChat. V2OSC reads the newest JSON for each avatar under `%USERPROFILE%\AppData\LocalLow\VRChat\VRChat\OSC\*\Avatars`. Open Avatars to rescan.
+2. The app checks the running VRChat process for OSCQuery every three seconds. Switch avatars in VRChat if it is still waiting for the active avatar. It listens on loopback UDP 9001 for `/avatar/change` and parameter updates. Commands go to loopback UDP 9000. “Sent” means the packet was sent, without confirmation from the game.
+3. Use the controls or type “Computer, hat on”, “Computer, set tint to fifty percent” or “Computer, style 2”. Use the parameter names shown for the active avatar. Floats use 0–100 percent and integers use 0–255. A boolean name alone toggles it only when its value is known.
+4. Select an avatar and give it a voice alias such as “fox” to enable “Computer, wear fox”. Aliases are saved locally. Ambiguous commands are rejected.
 
-- **Toggles and sliders by voice**, read from your avatar's own OSC file. Rename them or add other words.
-- **Presets:** save an outfit and say its name.
-- **Avatar switching:** "Computer, wear fox."
-- **VRChat commands:** camera, avatar size, mute, safe mode, and saved chatbox messages.
-- **Automatic presets** when you go AFK, sit down or mute.
-- **Speech recognition on your PC** with [Vosk](https://alphacephei.com/vosk/), plus an optional second try with
-  Whisper. Your voice is not sent anywhere.
+## Controls and persistence
 
-| Presets | Avatars |
-| --- | --- |
-| ![Choosing what a preset changes](showcase/shots/presets.png) | ![Avatars with voice names](showcase/shots/avatars.png) |
+- The microphone starts paused. Press Resume for continuous listening. Vosk listens locally in quarter-second chunks and detects phrase boundaries. Enable Whisper in Audio to retry unclear commands after a recognized wake word. This keeps up to ten seconds of audio in memory and loads the English model on first use. Set V2OSC_WHISPER_MODEL to override the model file path. Use Audio to select devices, chimes, volume, wake word, and whether the app stays awake between commands. Pause releases the microphone.
+- Edit toggles lets you rename controls and menus, add aliases, use the in-game picker, and link additional parameters. Save commits the editor and preset changes together. Presets can capture known current values, include multiple typed changes and apply across avatars. Say “Computer, undo” to restore known previous values.
+- VRChat controls the camera, size, mute, safe mode and optional movement commands. Configure “Computer, say …” shortcuts and announcements in Chatbox. Automatic can run presets on AFK, seated and mute transitions, even while listening is paused.
+- Permissions controls read-only VRCX database access, VRChat thumbnail downloads and optional colour-coded OSC file repairs. Originals are saved in `%LOCALAPPDATA%\V2OSC-Rust\backups`. Switch avatars after a repair so VRChat reloads the edited file.
+- The Rust edition keeps settings in `%LOCALAPPDATA%\V2OSC-Rust\profile.json`. It can import Python profiles without writing to the source folder. Activity and undo history are session-only.
 
-## Requirements
+## Import a Python profile
 
-- Windows 10 or 11 with the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2) (Windows 11
-  already has it)
-- A microphone
-- VRChat with OSC on: **Action Menu → Options → OSC → Enabled**
-- Python 3.12 or newer, to run it from source
+When no Rust profile exists, V2OSC first checks `%LOCALAPPDATA%\V2OSC` for the installed Python app's data. Development builds also check `python\data` and the original root `data` directory. The first recognized profile is copied once.
 
-## Run from source
+For another location or an existing Rust profile, open **Permissions → Import Python settings**, select the data folder containing `settings.json` and the `avatars` directory, then confirm. This replaces the Rust profile and reloads the app. Save outstanding edits first. A copy of the previous profile is kept as `%LOCALAPPDATA%\V2OSC-Rust\before-import-*.json`. To restore it, close V2OSC and copy that backup over `profile.json`.
 
-Install [Git LFS](https://git-lfs.com) first, so the icon and sounds are downloaded with the code. GitHub's
-"Download ZIP" button doesn't include them, so clone instead.
+The importer reads the wake word, listening mode, devices, sounds, appearance, avatar aliases, control and menu renames, linked parameters, local and shared presets, order, chat, announcements, game groups and automatic actions. Imported automation can run while the microphone is paused. Review the Automatic and Chatbox pages before connecting to VRChat.
 
-```powershell
-git lfs install
-git clone https://github.com/ProjectVRC/V2OSC.git
-cd V2OSC
-python -m venv .venv
-.venv\Scripts\pip install -r requirements.txt
-.venv\Scripts\python scripts\fetch_models.py
-.venv\Scripts\python app.py
-```
+Listening starts paused. VRCX reading, colour-menu file changes, remote retries, remote listening and spoken confirmations require fresh opt-in. The local Whisper preference carries over. Remote retries require an explicit selection even when an STT URL is configured. Device labels can differ between Python and WebView2. Check Audio if the old device is unavailable.
 
-`fetch_models.py` downloads the two speech models (about 275 MB) into `model\`.
+## Optional speech services
 
-## Using it
+Both services start disabled. Configure each independently with environment variables before launch. Use a server origin with no path, HTTPS for remote services or HTTP on loopback. Tokens stay in the Rust process. Only configure servers you trust. Record uses local Vosk unless an STT URL is configured. With a URL, Record sends the entire clip on stop or after eight seconds, including any background audio. Audio offers separate switches for sending all detected speech or retrying unclear offline wake-word commands through Whisper. Spoken confirmations send command text to the speech service when enabled.
 
-Say the wake word, then what you want. The **?** button in the app has the full guide.
-
-| Say | What happens |
-| --- | --- |
-| "Computer, glasses on" / "off" | Turns a toggle on or off |
-| "Computer, glasses" | Flips it |
-| "Computer, muscle tone fifty" | Sets a slider |
-| "Computer, undo" | Takes back your last command |
-| "Computer, wear fox" | Switches to the avatar you named "fox" |
-
-## Privacy and network use
-
-- Audio is processed on your PC.
-- V2OSC talks to VRChat on your own PC (OSC and OSCQuery).
-- Avatar pictures are the only thing fetched from VRChat's servers, and only if you allow VRCX use. Those requests
-  include the maker's Discord handle, as VRChat's rules for apps ask.
-- V2OSC asks before it edits VRChat's avatar files or reads VRCX.
-- Run from source, your settings are in `data\`, which git ignores. An installed copy keeps them in
-  `%LOCALAPPDATA%\V2OSC`. **Don't attach that folder to an issue:** it holds your account and avatar IDs.
-
-## Build the installer
-
-You need [Inno Setup 6](https://jrsoftware.org/isinfo.php) and the models.
+[Speaches](https://github.com/speaches-ai/speaches) can serve faster-whisper and Kokoro together. For a separately running OpenAI-compatible server on port 8000, use PowerShell as follows. Match the model IDs to the ones installed on your server.
 
 ```powershell
-python -m venv build\venv
-build\venv\Scripts\pip install -r requirements.txt pyinstaller
-build\venv\Scripts\python packaging\build.py
-build\venv\Scripts\python packaging\check_private.py
+$env:V2OSC_STT_URL = 'http://127.0.0.1:8000'
+$env:V2OSC_STT_MODEL = 'Systran/faster-whisper-base.en'
+$env:V2OSC_TTS_URL = 'http://127.0.0.1:8000'
+$env:V2OSC_TTS_MODEL = 'speaches-ai/Kokoro-82M-v1.0-ONNX'
+cargo run --locked
 ```
 
-The installer appears in `release\`. The last command fails if the build mentions your computer or avatar IDs.
+| Setting | Default openai API | vrcxd API |
+| --- | --- | --- |
+| V2OSC_STT_API | /v1/audio/transcriptions, multipart WAV, JSON text | /v1/rehearse, base64 PCM, JSON transcript |
+| V2OSC_TTS_API | /v1/audio/speech, PCM output | /v1/speak, PCM output |
 
-## Tests
+Set either API variable to `vrcxd` to use that contract. Set `V2OSC_STT_TOKEN` and `V2OSC_TTS_TOKEN` independently for bearer authentication. The VRCXD voice worker serves transcription. Its proxy needs a separate synthesizer for /v1/speak. Use a voice token authorized for the endpoint. Both adapters send English mono 16 kHz signed 16-bit audio for transcription and request Kokoro voice `af_heart` with raw mono 24 kHz signed 16-bit little-endian output for playback.
+
+## Windows packaging and tests
+
+Run the following in PowerShell with Node 22.7+ for the JavaScript tests and Tauri CLI.
 
 ```powershell
-.venv\Scripts\python -m unittest discover tests
+./prepare-offline.ps1
+cargo test --locked -- --include-ignored
+cargo clippy --all-targets -- -D warnings
+node --test tests/*.mjs
+npx --yes @tauri-apps/cli@2 build --bundles nsis --config tauri.offline.conf.json
+pwsh -NoProfile -File tests/migration.ps1
+pwsh -NoProfile -File tests/migration.ps1 -SyntheticVoice
 ```
 
-The speech tests use Windows' built-in voice to make test audio. See [CONTRIBUTING.md](CONTRIBUTING.md).
+The offline installer appears under `target/release/bundle/nsis/`. The two optional speech tests need the native runtime and Windows speech synthesis. Plain `cargo test --locked` skips those tests. For local OSC fixtures, set `V2OSC_OSC_PORT` to a non-default destination such as 29120. The listener uses the next port and OSCQuery polling is disabled for that run.
 
-## Made with AI
+The Windows migration smoke test runs the release executable with a temporary Python profile, isolated WebView2 storage and a private loopback port pair. It waits for the editor to show the imported control and each OSC state change, checks the exact Send and Undo packets, and reports packet timing and source ports on failure. The `-SyntheticVoice` run feeds a spoken “robot cap on” through a WebView2 virtual microphone and checks the same packets without typing the command.
 
-V2OSC is vibecoded. An AI (Claude) wrote it from Project's prompts, and another AI (GPT-6.3 Astra) reviewed the main
-parts and made the icon and sounds. No human programmer has gone through the code.
+## Differences from Python 2.11
+
+The port reuses the original HTML and JavaScript screens. Rust handles native Vosk, REST, persistence, discovery, OSCQuery, packet validation, OSC I/O and VRCX integration. The WebView handles audio capture and playback, command matching, editor state and automation. Continuous local listening uses streaming Vosk and optional CPU inference through whisper.cpp. Continuous REST listening uses a level threshold and eight-second clips. Automatic names use menu context and skip noisy parameters. Undo tracks indirect boolean and integer changes for half a second. Run `python tests/retry_parity.py` with the Python dependencies and Node installed to compare the retry matcher with the original Python cases.
 
 ## Contact
 
-Open an [issue](https://github.com/ProjectVRC/V2OSC/issues), or message **projectvr** on Discord.
+Open an [issue](https://github.com/ProjectVRC/V2OSC/issues), or message **projectvr** on Discord. See [CONTRIBUTING.md](CONTRIBUTING.md) before a pull request.
 
 ## License
 
-Copyright © 2026 Project.
-
-V2OSC is free software: you can redistribute it and/or modify it under the terms of the
-[GNU General Public License version 3](LICENSE). It comes with no warranty.
-
-The speech models and libraries it uses have their own licenses: see
-[packaging/notices.txt](packaging/notices.txt).
+Copyright © 2026 Project. V2OSC is free software under the [GNU General Public License version 3](LICENSE) and comes with no warranty. The speech libraries have their own licenses. See [VOSK-NOTICES.txt](VOSK-NOTICES.txt) and [python/packaging/notices.txt](python/packaging/notices.txt).
 
 V2OSC is a fan-made tool. It is not affiliated with or endorsed by VRChat Inc.

@@ -28,7 +28,7 @@ jobs:
         run: python -m compileall -q .
 
       - name: Check JavaScript syntax
-        run: for f in ui/*.js; do node --check "$f"; done
+        run: for f in python/ui/*.js; do node --check "$f"; done
 
       - name: No real VRChat IDs committed
         run: |
@@ -49,6 +49,9 @@ jobs:
         python: ["3.12", "3.13"]
     env:
       PYTHONDONTWRITEBYTECODE: "1"
+    defaults:
+      run:
+        working-directory: python
     steps:
       - uses: actions/checkout@v7
         with:
@@ -58,6 +61,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           cache: pip
+          cache-dependency-path: python/requirements.txt
 
       - name: Install requirements
         run: python -m pip install -r requirements.txt
@@ -65,8 +69,8 @@ jobs:
       - name: Cache speech models
         uses: actions/cache@v6
         with:
-          path: model
-          key: models-${{ hashFiles('scripts/fetch_models.py') }}
+          path: python/model
+          key: models-${{ hashFiles('python/scripts/fetch_models.py') }}
 
       - name: Download speech models
         run: python scripts/fetch_models.py

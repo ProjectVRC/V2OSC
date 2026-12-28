@@ -4,7 +4,7 @@ Bug reports, ideas and pull requests are welcome.
 
 ## Setting up
 
-Follow "Run from source" in the [README](README.md).
+Follow "Run from source" in the [Python README](python/README.md). Run its commands from `python\`.
 
 ## Before a pull request
 
@@ -12,12 +12,12 @@ Follow "Run from source" in the [README](README.md).
 .venv\Scripts\python -m unittest discover tests
 ```
 
-- The `tests\manual\` scripts open a real window for checks that need eyes. `ui.py` and `monkey.py` work on a copy of
+- The `python\tests\manual\` scripts open a real window for checks that need eyes. `ui.py` and `monkey.py` work on a copy of
   your settings and send nothing to VRChat.
 - Tests must never play sounds, use your real `data\` folder or send anything to VRChat.
 - Anything that calls VRChat's web API goes through `vrchat.Pacer`, following VRChat's
   [API usage rules](https://hello.vrchat.com/creator-guidelines).
-- Add a line to `CHANGELOG.md`. If users will notice the change, add it to "What's new" in `ui/guide.js` too.
+- Add a line to `python/CHANGELOG.md`. If users will notice the change, add it to "What's new" in `python/ui/guide.js` too.
 
 ## Keep private data out
 
