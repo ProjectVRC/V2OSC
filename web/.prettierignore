@@ -1,0 +1,8 @@
+node_modules
+/build
+/.svelte-kit
+/static
+pnpm-lock.yaml
+# Saved decisions and tables, kept as they were written
+*.json
+!package.json

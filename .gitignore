@@ -1,32 +1,30 @@
 # Your own settings and avatar files. They hold VRChat account and avatar IDs: never commit them.
 /data*/
+/python/data*/
 *.sqlite3
 
-# Python
+# Build output
+/target/
+/gen/
+/THIRD_PARTY_LICENSES.txt
+
+# Speech libraries and models: large, downloaded with prepare-offline.ps1
+/runtime/
+/model/
+
+# Left behind by a checkout from when this was a Python app
+/python/
+/build/
+/release/
 .venv/
 venv/
 __pycache__/
-*.py[cod]
-
-# Build output and installers
-/build/
-/release/
-/showcase/*.zip
-
-# Speech models: large, downloaded with scripts/fetch_models.py
-/model/
 
 # Private notes and design drafts
 /NOTES.md
 /designs/
+/design/
 /logos/
-/design/*
-!/design/sounds/
-/design/sounds/*
-!/design/sounds/make_asleep.py
-!/design/sounds/round5/
-/design/sounds/round5/*
-!/design/sounds/round5/make_sounds.py
 
 # Local tools, secrets and clutter
 .claude/

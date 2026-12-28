@@ -1,0 +1,4 @@
+# Whisper's C++ code puts the full path of its source files in the program. The build script of whisper-rs-sys passes
+# every CMAKE_ variable on to CMake, so this file can shorten those paths on any computer.
+[env]
+CMAKE_PROJECT_INCLUDE = { value = "scripts/trim-paths.cmake", relative = true }

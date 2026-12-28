@@ -1,0 +1,46 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "V2OSC",
+  "version": "0.4.0",
+  "identifier": "dev.v2osc.desktop",
+  "build": {
+    "runner": "scripts/cargo.cmd",
+    "beforeBuildCommand": {
+      "script": "node scripts/licenses.mjs",
+      "cwd": "."
+    },
+    "beforeDevCommand": {
+      "script": "pnpm dev",
+      "cwd": "web"
+    },
+    "devUrl": "http://localhost:5173",
+    "frontendDist": "web/build"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "V2OSC",
+        "width": 1160,
+        "height": 800,
+        "minWidth": 720,
+        "minHeight": 540
+      }
+    ]
+  },
+  "bundle": {
+    "icon": ["icons/icon.ico"],
+    "active": true,
+    "targets": ["nsis"],
+    "resources": {
+      "LICENSE": "LICENSE.txt",
+      "THIRD_PARTY_LICENSES.txt": "THIRD_PARTY_LICENSES.txt"
+    },
+    "windows": {
+      "nsis": {
+        "compression": "zlib",
+        "installerHooks": "installer/hooks.nsh",
+        "startMenuFolder": "V2OSC Rust edition"
+      }
+    }
+  }
+}

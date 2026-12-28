@@ -15,20 +15,32 @@ concurrency:
 
 jobs:
   checks:
-    name: Syntax and private data
+    name: Pages and private data
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v7
+      - uses: pnpm/action-setup@v6
         with:
-          python-version: "3.12"
+          package_json_file: web/package.json
 
-      - name: Check Python syntax
-        run: python -m compileall -q .
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: web/.nvmrc
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
 
-      - name: Check JavaScript syntax
-        run: for f in ui/*.js; do node --check "$f"; done
+      - name: Check the pages
+        working-directory: web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm format:check
+          pnpm lint
+          pnpm check
+          pnpm test
+
+      - name: Test the packaging scripts
+        run: node --test "scripts/*.test.mjs"
 
       - name: No real VRChat IDs committed
         run: |
@@ -40,36 +52,52 @@ jobs:
           fi
 
   test:
-    name: Tests (Python ${{ matrix.python }})
+    name: Tests
     runs-on: windows-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        python: ["3.12", "3.13"]
+    timeout-minutes: 45
     env:
-      PYTHONDONTWRITEBYTECODE: "1"
+      CARGO_TERM_COLOR: always
     steps:
       - uses: actions/checkout@v7
         with:
-          lfs: true
+          lfs: true  # the build embeds the icon and sounds
 
-      - uses: actions/setup-python@v7
+      - uses: pnpm/action-setup@v6
         with:
-          python-version: ${{ matrix.python }}
-          cache: pip
+          package_json_file: web/package.json
 
-      - name: Install requirements
-        run: python -m pip install -r requirements.txt
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: web/.nvmrc
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
 
-      - name: Cache speech models
+      # Cargo embeds web/build, so it has to exist first.
+      - name: Build the pages
+        working-directory: web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+
+      - name: Cache Rust build
         uses: actions/cache@v6
         with:
-          path: model
-          key: models-${{ hashFiles('scripts/fetch_models.py') }}
+          path: |
+            ~/.cargo/registry
+            target
+          key: rust-${{ hashFiles('Cargo.lock') }}
 
-      - name: Download speech models
-        run: python scripts/fetch_models.py
+      - name: Check formatting
+        run: cargo fmt --all --check
 
-      - name: Run tests
-        run: python -m unittest discover -v tests
+      - name: Run Clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      # The speech tests need the models from prepare-offline.ps1, so they are skipped here.
+      - name: Run Rust tests
+        run: cargo test --locked --workspace
+
+      # An installer can't be built while a dependency has no licence text. Last, because the steps above have to work
+      # without the file this writes.
+      - name: Collect the licences
+        run: node scripts/licenses.mjs
