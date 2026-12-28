@@ -3,9 +3,45 @@
 [![CI](https://github.com/ProjectVRC/V2OSC/actions/workflows/ci.yml/badge.svg)](https://github.com/ProjectVRC/V2OSC/actions/workflows/ci.yml)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
-Windows desktop app for VRChat, built with Rust and Tauri 2. It includes the avatar editor, presets, game actions, chatbox, automatic rules and voice controls. It replaces the Python app, whose last source is in [the repository's history](https://github.com/ProjectVRC/V2OSC/tree/a54f4c9). You can keep that installed. Only one of the two can be open at a time.
+Control your VRChat avatar by voice. V2OSC is a Windows app that listens for a wake word and sends commands to VRChat over OSC.
+
+> “Computer, glasses on.”
+
+![Fox wearing glasses, with clothing switches and a tail wag slider](docs/screenshots/now-wearing.png)
+
+## What it does
+
+- Rename toggles and sliders or give them other voice commands, like “specs” for glasses.
+- Save an outfit as a preset and say “Computer, cozy” to put it on.
+- Give avatars voice names and switch with “Computer, wear fox.”
+- Control the camera, change your height, mute yourself or send saved chatbox messages.
+- Run presets automatically when you sit down, go AFK or mute.
+- Recognize speech on your PC with Vosk and optionally retry unclear commands with Whisper.
+
+| Presets | Avatars |
+| --- | --- |
+| ![The cozy preset turns on the hoodie, headphones and scarf and turns off the jacket](docs/screenshots/presets.png) | ![Robot, Cat and Fox with their voice names and Fox selected](docs/screenshots/avatars.png) |
+
+<details>
+<summary>See Edit toggles, Chatbox and Audio</summary>
+
+### Edit toggles
+
+![Glasses with “specs” as an alternate voice command](docs/screenshots/editor.png)
+
+### Chatbox
+
+![Chatbox shortcuts pair spoken phrases with messages to send in VRChat](docs/screenshots/chatbox.png)
+
+### Audio
+
+![Audio settings for the wake word, listening mode, microphone, Whisper and chimes](docs/screenshots/audio.png)
+
+</details>
 
 ## Run the app
+
+This Rust and Tauri 2 edition replaces the [Python app](https://github.com/ProjectVRC/V2OSC/tree/a54f4c9). You can keep both installed, but only one can be open at a time.
 
 Install [Git LFS](https://git-lfs.com) before cloning, so the icon and sounds are downloaded with the code. GitHub's "Download ZIP" button doesn't include them.
 
