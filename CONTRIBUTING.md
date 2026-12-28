@@ -18,6 +18,8 @@ pnpm --dir web build
 cargo fmt --all --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
+node --test "scripts/*.test.mjs"
+node scripts/licenses.mjs
 ```
 
 - Cargo embeds `web/build`, so build the pages before running any cargo command on a fresh clone.
@@ -25,7 +27,10 @@ cargo test --locked --workspace
 
 - `tests\migration.ps1` runs the real app on a temporary profile and sends nothing to VRChat. See the README.
 - Tests must never play sounds, use your real settings or send anything to VRChat.
-- Follow VRChat's [API usage rules](https://hello.vrchat.com/creator-guidelines) for anything that calls its web API.
+- Anything that calls VRChat's web API goes through the queue in `src/pictures.rs`, following VRChat's
+  [API usage rules](https://hello.vrchat.com/creator-guidelines).
+- `scripts/licenses.mjs` fails when a new dependency has no license text. Read the license in its repository, save it
+  unchanged in `scripts/licenses/` and add the package to `reviewed` in the script. Never write a copyright line yourself.
 - If users will notice the change, add it to "What's new" in `web/src/lib/constants/changes.ts`.
 
 ## Keep private data out

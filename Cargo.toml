@@ -5,6 +5,7 @@ members = ["crates/core"]
 name = "v2osc"
 version = "0.4.0"
 edition = "2024"
+license = "GPL-3.0-only"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

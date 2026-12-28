@@ -102,6 +102,7 @@ fn main() {
         .expect("Failed to run V2OSC")
         .run(move |_, event| {
             if let tauri::RunEvent::Exit = event {
+                pictures::close();
                 last.finish();
             }
         });

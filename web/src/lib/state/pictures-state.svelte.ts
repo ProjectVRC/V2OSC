@@ -22,6 +22,9 @@ export const picturesState = {
     if (mine !== round) return; // the source changed meanwhile
     if (url) pictures.set(id, url);
     else {
+      // There is none, it failed, or VRChat is being left alone for a while. The page doesn't
+      // need to know which: it asks again when the picture is next shown, and never by itself.
+      // The backend decides whether that leads to a request.
       delete asked[id];
       // VRCX's database, which says where pictures are, was read while we waited.
       if (reads !== databaseReads()) await picturesState.load(id);

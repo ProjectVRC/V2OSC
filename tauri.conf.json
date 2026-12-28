@@ -4,9 +4,10 @@
   "version": "0.4.0",
   "identifier": "dev.v2osc.desktop",
   "build": {
+    "runner": "scripts/cargo.cmd",
     "beforeBuildCommand": {
-      "script": "pnpm build",
-      "cwd": "web"
+      "script": "node scripts/licenses.mjs",
+      "cwd": "."
     },
     "beforeDevCommand": {
       "script": "pnpm dev",
@@ -27,13 +28,13 @@
     ]
   },
   "bundle": {
-    "icon": [
-      "icons/icon.ico"
-    ],
+    "icon": ["icons/icon.ico"],
     "active": true,
-    "targets": [
-      "nsis"
-    ],
+    "targets": ["nsis"],
+    "resources": {
+      "LICENSE": "LICENSE.txt",
+      "THIRD_PARTY_LICENSES.txt": "THIRD_PARTY_LICENSES.txt"
+    },
     "windows": {
       "nsis": {
         "compression": "zlib"

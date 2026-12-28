@@ -39,6 +39,9 @@ jobs:
           pnpm check
           pnpm test
 
+      - name: Test the packaging scripts
+        run: node --test "scripts/*.test.mjs"
+
       - name: No real VRChat IDs committed
         run: |
           found=$(git grep -nIiE '(avtr|usr)_[0-9a-f]{8}-[0-9a-f]{4}-' | grep -viE '(avtr|usr)_00000000-' || true)
@@ -93,3 +96,8 @@ jobs:
       # The speech tests need the models from prepare-offline.ps1, so they are skipped here.
       - name: Run Rust tests
         run: cargo test --locked --workspace
+
+      # An installer can't be built while a dependency has no licence text. Last, because the steps above have to work
+      # without the file this writes.
+      - name: Collect the licences
+        run: node scripts/licenses.mjs

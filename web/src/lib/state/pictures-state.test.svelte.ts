@@ -64,6 +64,23 @@ describe('picturesState', () => {
     expect(picture).toHaveBeenCalledTimes(2);
   });
 
+  it('asks again when shown anew, and not while it stays on the page', async () => {
+    vi.useFakeTimers();
+    try {
+      picture.mockResolvedValueOnce(null);
+      const shown = render(Thumbnail, { id: 'avtr_abc' });
+      await vi.advanceTimersByTimeAsync(24 * 3600 * 1000);
+      expect(picture).toHaveBeenCalledOnce();
+      shown.unmount();
+      render(Thumbnail, { id: 'avtr_abc' });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(picture).toHaveBeenCalledTimes(2);
+      expect(document.querySelector('.thumb')).toHaveAttribute('src', 'blob:fox');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('asks again when VRCX was read while it waited for nothing', async () => {
     let answer = (_: string | null) => {};
     picture.mockReturnValueOnce(new Promise<string | null>((resolve) => (answer = resolve)));

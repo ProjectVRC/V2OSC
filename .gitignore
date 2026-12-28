@@ -6,6 +6,7 @@
 # Build output
 /target/
 /gen/
+/THIRD_PARTY_LICENSES.txt
 
 # Speech libraries and models: large, downloaded with prepare-offline.ps1
 /runtime/
