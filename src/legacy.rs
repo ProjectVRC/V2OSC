@@ -1,7 +1,12 @@
 //! Read the Python data directory without executing Python or modifying its files.
-use super::*;
-use serde_json::json;
-use std::path::Path;
+use crate::Result;
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    fs,
+    path::{Path, PathBuf},
+};
+use v2osc_core::actions;
 
 fn read(dir: &Path, name: &str) -> Result<Value> {
     let file = dir.join(name);
@@ -213,9 +218,7 @@ fn convert(dir: &Path) -> Result<Option<Value>> {
     {
         return Ok(None);
     }
-    let mut game: Value = serde_json::from_str::<Value>(include_str!("../web/game-data.json"))
-        .unwrap()["defaults"]
-        .take();
+    let mut game = actions::data()["defaults"].clone();
     fn merge(default: &mut Value, input: &Value) {
         if let Some(map) = default.as_object_mut() {
             for (k, v) in map {
@@ -241,19 +244,18 @@ fn convert(dir: &Path) -> Result<Option<Value>> {
     result["importedFrom"] = json!(dir);
     Ok(Some(result))
 }
-#[tauri::command]
-pub fn python_profile(choose: bool) -> Result<Option<Value>> {
-    if choose {
-        let Some(dir) = rfd::FileDialog::new()
-            .set_title("Select the Python V2OSC data folder")
-            .pick_folder()
-        else {
-            return Ok(None);
-        };
-        return convert(&dir)?
-            .map(Some)
-            .ok_or("No Python V2OSC settings in this folder".into());
-    }
+/// The settings in a folder the user chooses, or nothing when they cancel.
+pub fn choose(dialog: rfd::FileDialog) -> Result<Option<Value>> {
+    let dialog = dialog.set_title("Select the Python V2OSC data folder");
+    let Some(dir) = dialog.pick_folder() else {
+        return Ok(None);
+    };
+    convert(&dir)?
+        .map(Some)
+        .ok_or("No Python V2OSC settings in this folder".into())
+}
+/// The settings of an installed Python app, or of one run from source.
+pub fn find() -> Result<Option<Value>> {
     let mut dirs = vec![];
     if let Some(root) = std::env::var_os("LOCALAPPDATA") {
         dirs.push(PathBuf::from(root).join("V2OSC"))

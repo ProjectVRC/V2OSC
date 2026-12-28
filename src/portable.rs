@@ -1,7 +1,6 @@
-//! Reading and writing portable setup files chosen by the user. web/portable.js builds and checks
-//! what is in them. The text passes through unparsed so that no number changes on the way.
-use crate::{Result, integration};
-use serde_json::Value;
+//! Reading and writing portable setup files chosen by the user. `v2osc_core::share` builds and checks
+//! what is in them.
+use crate::{Result, store};
 use std::{fs, io::Read, path::Path};
 
 const LIMIT: usize = 32 << 20;
@@ -11,7 +10,7 @@ fn save(path: &Path, text: &str) -> Result<()> {
     if text.len() > LIMIT {
         return Err("This setup is too large for one file. Export one avatar instead.".into());
     }
-    integration::replace(path, text.as_bytes()).map_err(|e| format!("Couldn't write the file: {e}"))
+    store::replace(path, text.as_bytes()).map_err(|e| format!("Couldn't write the file: {e}"))
 }
 fn load(path: &Path) -> Result<String> {
     let mut bytes = Vec::new();
@@ -24,42 +23,31 @@ fn load(path: &Path) -> Result<String> {
     let text = String::from_utf8(bytes).map_err(|_| "This is not a V2OSC setup file.")?;
     Ok(text.trim_start_matches('\u{feff}').into())
 }
-fn dialog() -> rfd::FileDialog {
-    rfd::FileDialog::new().add_filter("V2OSC setup", &["json"])
-}
 /// Returns where the file was saved, or nothing when the user cancels.
-#[tauri::command]
-pub fn portable_export(text: String) -> Result<Option<String>> {
-    let Some(path) = dialog()
+pub fn export(dialog: rfd::FileDialog, text: &str) -> Result<Option<String>> {
+    let Some(path) = dialog
+        .add_filter("V2OSC setup", &["json"])
         .set_title("Export your V2OSC setup")
         .set_file_name("v2osc-setup.json")
         .save_file()
     else {
         return Ok(None);
     };
-    save(&path, &text)?;
+    save(&path, text)?;
     Ok(Some(path.to_string_lossy().into()))
 }
-#[tauri::command]
-pub fn portable_import() -> Result<Option<String>> {
-    dialog()
+pub fn import(dialog: rfd::FileDialog) -> Result<Option<String>> {
+    dialog
+        .add_filter("V2OSC setup", &["json"])
         .set_title("Choose a V2OSC setup file")
         .pick_file()
         .map(|path| load(&path))
         .transpose()
 }
-/// Saves the merged profile after copying the current one. Returns the name of the copy.
-#[tauri::command]
-pub fn portable_apply(value: Value) -> Result<Option<String>> {
-    let copy = integration::backup("before-setup-import-")?;
-    integration::profile(Some(value))?;
-    Ok(copy)
-}
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn files() {
@@ -81,31 +69,5 @@ mod tests {
         assert_eq!(load(&path).unwrap().len(), LIMIT);
         fs::write(&path, full + " ").unwrap();
         assert!(load(&path).unwrap_err().contains("too large"));
-    }
-
-    #[test]
-    fn apply_keeps_a_copy() {
-        // The profile folder comes from the environment, so this runs in a process of its own.
-        if std::env::var_os("V2OSC_TEST_PORTABLE").is_none() {
-            let dir = tempfile::tempdir().unwrap();
-            let result = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "portable::tests::apply_keeps_a_copy"])
-                .env("V2OSC_TEST_PORTABLE", "1")
-                .env("LOCALAPPDATA", dir.path())
-                .status()
-                .unwrap();
-            assert!(result.success());
-            return;
-        }
-        let root = Path::new(&std::env::var_os("LOCALAPPDATA").unwrap()).join("V2OSC-Rust");
-        assert_eq!(portable_apply(json!({"menus":{}})).unwrap(), None);
-        let old = integration::profile(None).unwrap();
-        let name = portable_apply(json!({"menus":{"a":"b"}})).unwrap().unwrap();
-        assert!(name.starts_with("before-setup-import-") && name.ends_with(".json"));
-        let copy: Value = serde_json::from_slice(&fs::read(root.join(name)).unwrap()).unwrap();
-        assert_eq!(copy, old);
-        assert_eq!(integration::profile(None).unwrap()["menus"]["a"], "b");
-        assert!(portable_apply(json!([])).is_err());
-        assert_eq!(integration::profile(None).unwrap()["menus"]["a"], "b");
     }
 }

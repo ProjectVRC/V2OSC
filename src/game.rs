@@ -1,5 +1,17 @@
-use super::*;
-use std::time::{Duration, Instant};
+//! VRChat's own controls: camera, chatbox, size, mute and the buttons.
+
+use crate::{
+    Result, controls,
+    osc::{self, Osc},
+};
+use rosc::OscType;
+use serde_json::Value;
+use std::{
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+use v2osc_core::model::Kind;
+
 const BUTTONS: [&str; 6] = [
     "/input/PanicButton",
     "/input/Jump",
@@ -16,47 +28,30 @@ const SWITCHES: [&str; 5] = [
     "Lock",
 ];
 
-fn emit(addr: &str, args: Vec<OscType>) -> Result<()> {
-    let bytes = rosc::encoder::encode(&OscPacket::Message(OscMessage {
-        addr: addr.into(),
-        args,
-    }))
-    .map_err(|e| e.to_string())?;
-    UdpSocket::bind("127.0.0.1:0")
-        .and_then(|s| s.send_to(&bytes, osc_port(false)))
-        .map_err(|e| e.to_string())?;
-    Ok(())
+fn emit(osc: &Osc, addr: &str, args: Vec<OscType>) -> Result<()> {
+    osc.transmit(&osc::encode(addr, args)?)
 }
-fn throttle(timer: &Mutex<Option<Instant>>, millis: u64) -> Result<()> {
-    let mut last = timer.lock().unwrap();
-    if last.is_some_and(|t| t.elapsed() < Duration::from_millis(millis)) {
+fn throttle(timer: &Mutex<Option<Instant>>, now: Instant, millis: u64) -> Result<()> {
+    let mut last = osc::lock(timer);
+    if last.is_some_and(|t| now.saturating_duration_since(t) < Duration::from_millis(millis)) {
         return Err("Wait before repeating this command".into());
     }
-    *last = Some(Instant::now());
+    *last = Some(now);
     Ok(())
 }
-#[tauri::command]
-pub fn game(
-    state: tauri::State<App>,
-    addr: String,
-    value: Value,
-    sound: bool,
-    generation: u64,
-) -> Result<()> {
-    let mut live = state.live.lock().unwrap();
+pub fn game(osc: &Arc<Osc>, addr: &str, value: Value, sound: bool, generation: u64) -> Result<()> {
+    let mut live = osc::lock(&osc.live);
     if live.generation != generation {
         return Err("Avatar changed".into());
     }
     live.watch = None;
     let num = || value.as_f64().ok_or("Number required");
     let camera = addr.strip_prefix("/usercamera/").unwrap_or("");
-    let arg = match addr.as_str() {
+    let arg = match addr {
         "/chatbox/input" => {
-            static CHAT: Mutex<Option<Instant>> = Mutex::new(None);
-            throttle(&CHAT, 1500)?;
-            let msg = value
-                .as_str()
-                .ok_or("Expected text")?
+            let text = value.as_str().ok_or("Expected text")?;
+            throttle(&osc.last_chat, osc.now(), 1500)?;
+            let msg = text
                 .lines()
                 .take(9)
                 .collect::<Vec<_>>()
@@ -66,7 +61,8 @@ pub fn game(
                 .take(144)
                 .collect();
             return emit(
-                &addr,
+                osc,
+                addr,
                 vec![
                     OscType::String(msg),
                     OscType::Bool(true),
@@ -82,10 +78,9 @@ pub fn game(
         }
         "/usercamera/Zoom" => OscType::Float(num()?.clamp(20., 150.) as f32),
         "/usercamera/Mode" => OscType::Int(0),
-        _ if SWITCHES.contains(&camera) => typed("Bool", value.clone())?,
-        _ if BUTTONS.contains(&addr.as_str()) || matches!(camera, "Capture" | "CaptureDelayed") => {
+        _ if SWITCHES.contains(&camera) => controls::typed(Kind::Bool, &value)?,
+        _ if BUTTONS.contains(&addr) || matches!(camera, "Capture" | "CaptureDelayed") => {
             if addr == "/input/Voice" {
-                static MUTE: Mutex<Option<Instant>> = Mutex::new(None);
                 let muted = live
                     .values
                     .get("/avatar/parameters/MuteSelf")
@@ -94,24 +89,25 @@ pub fn game(
                 if Some(!muted) != value.as_bool() {
                     return Err("Mute state already changed".into());
                 }
-                throttle(&MUTE, 4000)?;
+                throttle(&osc.last_mute, osc.now(), 4000)?;
             }
             let (off, on) = if camera.is_empty() {
                 (OscType::Int(0), OscType::Int(1))
             } else {
                 (OscType::Bool(false), OscType::Bool(true))
             };
-            emit(&addr, vec![off.clone()])?;
-            emit(&addr, vec![on])?;
+            emit(osc, addr, vec![off.clone()])?;
+            emit(osc, addr, vec![on])?;
+            let (osc, addr) = (osc.clone(), addr.to_owned());
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(150));
-                let _ = emit(&addr, vec![off]);
+                let _ = emit(&osc, &addr, vec![off]);
             });
             return Ok(());
         }
         _ => return Err("Unknown game command".into()),
     };
-    emit(&addr, vec![arg])?;
-    live.values.insert(addr, value);
+    emit(osc, addr, vec![arg])?;
+    live.values.insert(addr.into(), value);
     Ok(())
 }

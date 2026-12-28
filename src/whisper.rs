@@ -1,25 +1,26 @@
 use crate::{Result, offline::path};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
 
 static CONTEXT: Mutex<Option<WhisperContext>> = Mutex::new(None);
+
+/// A panic while it was used leaves the model as it was, since each use has a state of its own.
+fn context() -> MutexGuard<'static, Option<WhisperContext>> {
+    CONTEXT
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 pub fn available() -> bool {
     path("V2OSC_WHISPER_MODEL", "runtime/ggml-base.en.bin").is_file()
 }
 
-#[tauri::command]
-pub async fn local_whisper(audio: Vec<i16>, hint: String) -> Result<String> {
+/// Listens to 16 kHz mono as a whole. The hint has words to expect.
+pub fn recognize(audio: &[i16], hint: &str) -> Result<String> {
     if audio.is_empty() || audio.len() > 160000 || hint.len() > 2048 || hint.contains('\0') {
         return Err("Invalid Whisper input".into());
     }
-    tauri::async_runtime::spawn_blocking(move || recognize(&audio, &hint))
-        .await
-        .map_err(|e| e.to_string())?
-}
-
-fn recognize(audio: &[i16], hint: &str) -> Result<String> {
-    let mut context = CONTEXT.lock().map_err(|_| "Whisper unavailable")?;
+    let mut context = context();
     if context.is_none() {
         whisper_rs::install_logging_hooks();
         let mut options = WhisperContextParameters::default();
@@ -67,4 +68,15 @@ fn recognize(audio: &[i16], hint: &str) -> Result<String> {
         }
     }
     Ok(parts.join(" "))
+}
+
+#[test]
+fn a_panic_does_not_end_whisper() {
+    let broken = std::thread::spawn(|| {
+        let _context = context();
+        panic!("on purpose");
+    });
+    assert!(broken.join().is_err());
+    assert!(CONTEXT.is_poisoned());
+    drop(context());
 }

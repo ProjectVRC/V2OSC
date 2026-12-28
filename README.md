@@ -9,7 +9,7 @@ Windows desktop app for VRChat, built with Rust and Tauri 2. It includes the ava
 
 Install [Git LFS](https://git-lfs.com) before cloning, so the icon and sounds are downloaded with the code. GitHub's "Download ZIP" button doesn't include them.
 
-Install Rust with the MSVC toolchain, Visual Studio C++ build tools, CMake, LLVM with libclang and WebView2. From this folder run `./prepare-offline.ps1` once for local speech, then `cargo run --locked`. The script downloads the Windows x64 Vosk libraries, English Vosk model and Whisper base.en weights and verifies their SHA-256 hashes. The offline installer includes all three. The app embeds the HTML and JavaScript in `web/`. No Python or Node installation is required to run it.
+Install Rust with the MSVC toolchain, Visual Studio C++ build tools, CMake, LLVM with libclang and WebView2. From this folder run `./prepare-offline.ps1` once for local speech, build the pages with `pnpm --dir web install` and `pnpm --dir web build`, then `cargo run --locked`. The script downloads the Windows x64 Vosk libraries, English Vosk model and Whisper base.en weights and verifies their SHA-256 hashes. The offline installer includes all three. The app embeds the pages built from `web/`, so also install Node 26 and pnpm 12 to build from source. The finished program needs neither.
 
 1. Enable OSC in VRChat. V2OSC reads the newest JSON for each avatar under `%USERPROFILE%\AppData\LocalLow\VRChat\VRChat\OSC\*\Avatars`. Open Avatars to rescan.
 2. The app checks the running VRChat process for OSCQuery every three seconds. Switch avatars in VRChat if it is still waiting for the active avatar. It listens on loopback UDP 9001 for `/avatar/change` and parameter updates. Commands go to loopback UDP 9000. “Sent” means the packet was sent, without confirmation from the game.
@@ -35,7 +35,7 @@ For another location or an existing Rust profile, open **Permissions → Import 
 
 The importer reads the wake word, listening mode, devices, sounds, appearance, avatar aliases, control and menu renames, linked parameters, local and shared presets, order, chat, announcements, game groups and automatic actions. Imported automation can run while the microphone is paused. Review the Automatic and Chatbox pages before connecting to VRChat.
 
-Listening starts paused. VRCX reading, colour-menu file changes, remote retries, remote listening and spoken confirmations require fresh opt-in. The local Whisper preference carries over. Remote retries require an explicit selection even when an STT URL is configured. Device labels can differ between Python and WebView2. Check Audio if the old device is unavailable.
+Listening starts paused. VRCX reading, colour-menu file changes, remote retries, remote listening and spoken confirmations require fresh opt-in. The local Whisper preference carries over. Remote retries require an explicit selection even when an STT URL is configured. Device names can differ from the ones Python used. Check Audio if the old device is unavailable.
 
 ## Optional speech services
 
@@ -70,25 +70,28 @@ V2OSC only reads your avatar list. The token stays in the Rust process, and a ch
 
 ## Windows packaging and tests
 
-Run the following in PowerShell with Node 22.7+ for the JavaScript tests and Tauri CLI.
+Run the following in PowerShell with Node 26 and pnpm 12.
 
 ```powershell
 ./prepare-offline.ps1
-cargo test --locked -- --include-ignored
-cargo clippy --all-targets -- -D warnings
-node --test tests/*.mjs
-npx --yes @tauri-apps/cli@2 build --bundles nsis --config tauri.offline.conf.json
+pnpm --dir web install
+pnpm --dir web test
+pnpm --dir web build
+cargo test --locked --workspace -- --include-ignored
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo build --locked --release
 pwsh -NoProfile -File tests/migration.ps1
 pwsh -NoProfile -File tests/migration.ps1 -SyntheticVoice
+npx --yes @tauri-apps/cli@2 build --bundles nsis --config tauri.offline.conf.json
 ```
 
 The offline installer appears under `target/release/bundle/nsis/`. The two optional speech tests need the native runtime and Windows speech synthesis. Plain `cargo test --locked` skips those tests. For local OSC fixtures, set `V2OSC_OSC_PORT` to a non-default destination such as 29120. The listener uses the next port and OSCQuery polling is disabled for that run.
 
-The Windows migration smoke test runs the release executable with a temporary Python profile, isolated WebView2 storage and a private loopback port pair. It waits for the editor to show the imported control and each OSC state change, checks the exact Send and Undo packets, and reports packet timing and source ports on failure. The `-SyntheticVoice` run feeds a spoken “robot cap on” through a WebView2 virtual microphone and checks the same packets without typing the command.
+The Windows migration smoke test runs the release executable with a temporary Python profile, isolated WebView2 storage and a private loopback port pair. It waits for the editor to show the imported control and each OSC state change, checks the exact Send and Undo packets, and reports packet timing and source ports on failure. The `-SyntheticVoice` run feeds a spoken “robot cap on” through a WAV file that stands in for the microphone and checks the same packets without typing the command.
 
 ## Differences from Python 2.11
 
-The port reuses the original HTML and JavaScript screens. Rust handles native Vosk, REST, persistence, discovery, OSCQuery, packet validation, OSC I/O and VRCX integration. The WebView handles audio capture and playback, command matching, editor state and automation. Continuous local listening uses streaming Vosk and optional CPU inference through whisper.cpp. Continuous REST listening uses a level threshold and eight-second clips. Automatic names use menu context and skip noisy parameters. Undo tracks indirect boolean and integer changes for half a second. `tests/retry-cases.json` holds what the Python retry matcher decided, and the JavaScript tests hold this one to it.
+The pages keep the original look, rewritten in SvelteKit. They show what the program reports and hold what you are editing. Rust does the rest: microphone and sounds, Vosk and Whisper, command matching, presets, automation, setup files, OSC and VRCX. Continuous local listening uses streaming Vosk and optional CPU inference through whisper.cpp. Continuous REST listening uses a level threshold and eight-second clips. Automatic names use menu context and skip noisy parameters. Undo tracks indirect boolean and integer changes for half a second. `crates/core/tests/fixtures/retry-cases.json` holds what the Python retry matcher decided, and the tests hold this one to it.
 
 ## Contact
 

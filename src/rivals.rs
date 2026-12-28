@@ -3,14 +3,13 @@
 //! docs/voice-owner.md settle it between them. The few known ones that do not are found among the
 //! programs that Windows says are recording.
 use crate::ports;
-use serde_json::{Value, json};
 use std::sync::Mutex;
 
 const CLAIM: &str = r"Local\VRChatVoiceCommands";
 /// Only these are ever reported. Discord or VRChat using the microphone is nobody's business.
 const KNOWN: [(&str, &str); 2] = [
     ("vrcxd-agent.exe", "VRCXD's PC agent"),
-    // The Python edition. A second Rust edition records through WebView2 and is met by the claim.
+    // The Python edition. A second Rust edition is met by the claim.
     ("V2OSC.exe", "Another V2OSC"),
 ];
 
@@ -20,10 +19,11 @@ static HELD: Mutex<Option<system::Claim>> = Mutex::new(None);
 /// Takes or keeps the claim while listening and gives it up otherwise. Names the program that
 /// should have the voice commands instead, in which case the claim is not held. With `anyway`
 /// nothing is refused, and the claim is still taken when it is free.
-#[tauri::command(async)]
-pub fn rivals(listening: bool, anyway: bool) -> Value {
+pub fn rivals(listening: bool, anyway: bool) -> Option<String> {
     let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
-    json!({ "rival": settle(&mut held, CLAIM, listening, anyway, on_microphone, || holder(&running())) })
+    settle(&mut held, CLAIM, listening, anyway, on_microphone, || {
+        holder(&running())
+    })
 }
 
 fn settle(
@@ -155,16 +155,14 @@ fn bound(table: &[u32], port: u16) -> Option<u32> {
 
 #[cfg(windows)]
 mod system {
+    use crate::audio::device::Apartment;
     use std::ptr::null;
     use windows::Win32::{
-        Foundation::RPC_E_CHANGED_MODE,
         Media::Audio::{
             AudioSessionStateActive, DEVICE_STATE_ACTIVE, IAudioSessionControl2,
             IAudioSessionManager2, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, eCapture,
         },
-        System::Com::{
-            CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
-        },
+        System::Com::{CLSCTX_ALL, CoCreateInstance},
     };
     use windows::core::{Interface, Result as Com};
     use windows_sys::Win32::{
@@ -210,28 +208,6 @@ mod system {
         }
         let claim = Claim(handle);
         Ok((error != ERROR_ALREADY_EXISTS).then_some(claim))
-    }
-
-    /// Balances COM on this thread. A thread that already uses COM in the other mode works too, but
-    /// that start was not ours to undo.
-    struct Apartment(bool);
-    impl Apartment {
-        fn enter() -> Com<Self> {
-            // SAFETY: a start that succeeds is undone once, on drop. The guard is not sent on.
-            let result = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-            if result != RPC_E_CHANGED_MODE {
-                result.ok()?;
-            }
-            Ok(Self(result.is_ok()))
-        }
-    }
-    impl Drop for Apartment {
-        fn drop(&mut self) {
-            if self.0 {
-                // SAFETY: balances the start above.
-                unsafe { CoUninitialize() };
-            }
-        }
     }
 
     /// The processes that are recording from any microphone. This asks for the session list only,

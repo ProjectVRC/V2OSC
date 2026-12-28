@@ -1,7 +1,10 @@
-use super::*;
+//! Which of an avatar's parameters are toggles, and what to call them.
+
+use crate::scan::RawAvatar;
 use regex::Regex;
-use serde_json::json;
-use std::sync::LazyLock;
+use std::{collections::HashMap, sync::LazyLock};
+use v2osc_core::model::{Avatar, Control, Kind, Other, Parameter};
+
 static PREFIX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(?:VF\d*_|VF_[A-Za-z0-9]{8}_)+").unwrap());
 static NOISE: LazyLock<Regex> = LazyLock::new(|| {
@@ -33,7 +36,10 @@ fn clean(s: &str) -> String {
         .split_whitespace()
         .map(|s| {
             let mut c = s.chars();
-            c.next().unwrap().to_uppercase().to_string() + &c.as_str().to_lowercase()
+            c.next()
+                .map(|c| c.to_uppercase().to_string())
+                .unwrap_or_default()
+                + &c.as_str().to_lowercase()
         })
         .collect::<Vec<_>>();
     if words.len() > 1
@@ -62,7 +68,7 @@ fn group(s: &str) -> String {
         _ => clean(s),
     }
 }
-pub fn describe(a: &Avatar) -> Value {
+pub fn describe(a: &RawAvatar) -> Avatar {
     let mut params = vec![];
     let mut controls = vec![];
     let mut shortest = HashMap::new();
@@ -108,71 +114,105 @@ pub fn describe(a: &Avatar) -> Value {
         } else {
             "Other".into()
         };
-        let mut param = json!({"index":index,"param":c.name,"key":key,"label":format!("{menu} › {name}"),"address":c.input.address,"type":c.input.kind});
+        let param = Parameter {
+            param: c.name.clone(),
+            key: key.to_string(),
+            index,
+            kind: c.input.kind,
+            address: c.input.address.clone(),
+            label: format!("{menu} › {name}"),
+            other: Other::new(),
+        };
         params.push(param.clone());
         if key.ends_with("/Latched")
             || shortest[&COPY.replace(&c.name, "")] < c.name.len()
             || (main && c.name != key)
-            || (!main && c.input.kind != "Bool")
+            || (!main && c.input.kind != Kind::Bool)
             || (!main && NOISE.is_match(&key))
         {
             continue;
         }
-        param.as_object_mut().unwrap().extend(json!({"menu":menu,"menu_was":menu,"name":name,"inverted":false,"main":main,"use":true,"also":[],"extra":[],"custom":false,"removed":false}).as_object().unwrap().clone());
-        controls.push(param)
+        controls.push(Control {
+            param: param.param,
+            key: Some(param.key),
+            index: Some(index),
+            kind: Some(param.kind),
+            address: Some(param.address),
+            label: Some(param.label),
+            menu: Some(menu.clone()),
+            menu_was: Some(menu),
+            name,
+            main,
+            voice: Some(true),
+            ..Default::default()
+        })
     }
-    controls.sort_by_key(|c| {
-        if c["main"] == true {
+    controls.sort_by_cached_key(|c| {
+        let menu = c.menu.as_deref().unwrap_or_default();
+        if c.main {
             (0, String::new())
         } else {
-            (
-                if c["menu"] == "Other" { 2 } else { 1 },
-                c["menu"].as_str().unwrap().to_lowercase(),
-            )
+            (if menu == "Other" { 2 } else { 1 }, menu.to_lowercase())
         }
     });
-    json!({"id":a.id,"name":a.name,"params":params,"controls":controls})
-}
-#[test]
-fn labels() {
-    assert_eq!(clean("(s-b)ShoulderPadL"), "Shoulder Pad Left");
-}
-#[test]
-fn grouping_and_duplicate_tags() {
-    let mut a = Avatar {
-        id: "avtr_aa".into(),
-        name: "Test".into(),
-        controls: vec![],
-    };
-    for name in [
-        "VF12_Feet/Anklet",
-        "VF34_VF12_Feet/Anklet",
-        "Hat",
-        "APS_HideBody",
-        "APS_AllowGrab",
-        "APS_LockHandle",
-        "APS_HandR",
-        "VF_aaaaaaaa_Pocket",
-        "VF_bbbbbbbb_Pocket",
-        "Toggle/TOP Menu/Dress",
-        "Go/Jump",
-        "tail_IsGrabbed",
-        "VF34_SyncData1",
-        "Viseme",
-    ] {
-        a.controls.push(Control {
-            name: name.into(),
-            input: Input {
-                kind: if name == "Viseme" { "Int" } else { "Bool" }.into(),
-                address: format!("/avatar/parameters/{name}"),
-            },
-        });
+    Avatar {
+        id: a.id.clone(),
+        name: a.name.clone(),
+        params,
+        controls,
     }
-    let view = describe(&a);
-    let items = view["controls"].as_array().unwrap();
-    assert_eq!(items.len(), 8);
-    assert_eq!(items[0]["menu"], "Top");
-    assert_eq!(items[1]["menu"], "APS");
-    assert_eq!(items[4]["param"], "VF12_Feet/Anklet");
-    assert_eq!(view["params"].as_array().unwrap().len(), 14);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scan::{Input, RawControl};
+
+    #[test]
+    fn labels() {
+        assert_eq!(clean("(s-b)ShoulderPadL"), "Shoulder Pad Left");
+    }
+    #[test]
+    fn grouping_and_duplicate_tags() {
+        let mut a = RawAvatar {
+            id: "avtr_aa".into(),
+            name: "Test".into(),
+            controls: vec![],
+        };
+        for name in [
+            "VF12_Feet/Anklet",
+            "VF34_VF12_Feet/Anklet",
+            "Hat",
+            "APS_HideBody",
+            "APS_AllowGrab",
+            "APS_LockHandle",
+            "APS_HandR",
+            "VF_aaaaaaaa_Pocket",
+            "VF_bbbbbbbb_Pocket",
+            "Toggle/TOP Menu/Dress",
+            "Go/Jump",
+            "tail_IsGrabbed",
+            "VF34_SyncData1",
+            "Viseme",
+        ] {
+            a.controls.push(RawControl {
+                name: name.into(),
+                input: Input {
+                    kind: if name == "Viseme" {
+                        Kind::Int
+                    } else {
+                        Kind::Bool
+                    },
+                    address: format!("/avatar/parameters/{name}"),
+                },
+            });
+        }
+        let view = describe(&a);
+        let items = &view.controls;
+        assert_eq!(items.len(), 8);
+        assert_eq!(items[0].menu.as_deref(), Some("Top"));
+        assert_eq!(items[1].menu.as_deref(), Some("APS"));
+        assert_eq!(items[4].param, "VF12_Feet/Anklet");
+        assert_eq!(view.params.len(), 14);
+    }
 }

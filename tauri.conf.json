@@ -1,12 +1,21 @@
 {
+  "$schema": "https://schema.tauri.app/config/2",
   "productName": "V2OSC",
   "version": "0.4.0",
   "identifier": "dev.v2osc.desktop",
   "build": {
-    "frontendDist": "web"
+    "beforeBuildCommand": {
+      "script": "pnpm build",
+      "cwd": "web"
+    },
+    "beforeDevCommand": {
+      "script": "pnpm dev",
+      "cwd": "web"
+    },
+    "devUrl": "http://localhost:5173",
+    "frontendDist": "web/build"
   },
   "app": {
-    "withGlobalTauri": true,
     "windows": [
       {
         "title": "V2OSC",

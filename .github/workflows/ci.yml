@@ -15,17 +15,29 @@ concurrency:
 
 jobs:
   checks:
-    name: Syntax and private data
+    name: Pages and private data
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
 
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: web/package.json
+
       - uses: actions/setup-node@v6
         with:
-          node-version: "24"
+          node-version-file: web/.nvmrc
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
 
-      - name: Check JavaScript syntax
-        run: for f in web/*.js; do node --check "$f"; done
+      - name: Check the pages
+        working-directory: web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm format:check
+          pnpm lint
+          pnpm check
+          pnpm test
 
       - name: No real VRChat IDs committed
         run: |
@@ -47,12 +59,22 @@ jobs:
         with:
           lfs: true  # the build embeds the icon and sounds
 
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: web/package.json
+
       - uses: actions/setup-node@v6
         with:
-          node-version: "24"
+          node-version-file: web/.nvmrc
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
 
-      - name: Run JavaScript tests
-        run: node --test (Get-ChildItem tests/*.mjs).FullName
+      # Cargo embeds web/build, so it has to exist first.
+      - name: Build the pages
+        working-directory: web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
 
       - name: Cache Rust build
         uses: actions/cache@v6
@@ -63,11 +85,11 @@ jobs:
           key: rust-${{ hashFiles('Cargo.lock') }}
 
       - name: Check formatting
-        run: cargo fmt --check
+        run: cargo fmt --all --check
 
       - name: Run Clippy
-        run: cargo clippy --locked --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
       # The speech tests need the models from prepare-offline.ps1, so they are skipped here.
       - name: Run Rust tests
-        run: cargo test --locked
+        run: cargo test --locked --workspace

@@ -9,16 +9,24 @@ Follow "Run the app" in the [README](README.md).
 ## Before a pull request
 
 ```powershell
-cargo fmt --check
-cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked
-node --test tests/*.mjs
+pnpm --dir web install
+pnpm --dir web format:check
+pnpm --dir web lint
+pnpm --dir web check
+pnpm --dir web test
+pnpm --dir web build
+cargo fmt --all --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
 ```
+
+- Cargo embeds `web/build`, so build the pages before running any cargo command on a fresh clone.
+- Rust does the work: listening, matching, sending, saving. The pages in `web/` only show what it reports and hold what you are editing. Rules without IO go in `crates/core`, which builds and tests in seconds.
 
 - `tests\migration.ps1` runs the real app on a temporary profile and sends nothing to VRChat. See the README.
 - Tests must never play sounds, use your real settings or send anything to VRChat.
 - Follow VRChat's [API usage rules](https://hello.vrchat.com/creator-guidelines) for anything that calls its web API.
-- If users will notice the change, add it to "What's new" in `web/guide.js`.
+- If users will notice the change, add it to "What's new" in `web/src/lib/constants/changes.ts`.
 
 ## Keep private data out
 

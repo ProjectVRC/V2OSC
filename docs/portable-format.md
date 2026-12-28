@@ -1,6 +1,6 @@
 # The V2OSC setup file
 
-**Permissions → Presets and names** exports and imports presets, control names and avatar voice names as one JSON file. People can share it or keep it as a backup, and other programs can read or write it. `web/portable.js` is the reference reader and writer.
+**Permissions → Presets and names** exports and imports presets, control names and avatar voice names as one JSON file. People can share it or keep it as a backup, and other programs can read or write it. `crates/core/src/share.rs` is the reference reader and writer.
 
 The file is UTF-8 JSON of at most 32 MiB, by default named `v2osc-setup.json`.
 

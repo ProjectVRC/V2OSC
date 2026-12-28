@@ -122,7 +122,7 @@ try {
         foreach ($key in @($start.Environment.Keys)) {
             if ($key -match '^V2OSC_(STT|TTS)_') { [void]$start.Environment.Remove($key) }
         }
-        $start.Environment["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = "--use-fake-ui-for-media-stream --use-fake-device-for-media-stream --use-file-for-fake-audio-capture=`"$wav`"%noloop"
+        $start.Environment["V2OSC_TEST_WAV_MIC"] = $wav
     }
     $app = [Diagnostics.Process]::Start($start)
     $profilePath = Join-Path $local "V2OSC-Rust\profile.json"
@@ -146,7 +146,15 @@ try {
     Invoke-FixtureButton "Edit toggles"
     Wait-FixtureReadings Off On
     Assert-FixtureQuiet "Before Send"
-    if ($SyntheticVoice) { Invoke-FixtureButton "Resume" }
+    if ($SyntheticVoice) {
+        Invoke-FixtureButton "Resume"
+        # Another voice program on this PC keeps V2OSC paused. The WAV can't reach that program.
+        Wait-FixtureState "listening" {
+            $names = @(Get-FixtureElements | ForEach-Object { $_.Current.Name })
+            if ($names -contains "Listen anyway") { Invoke-FixtureButton "Listen anyway" }
+            [bool]($names -like "Listening for*")
+        }
+    }
     else {
         $inputBox = Get-FixtureElements | Where-Object { $_.Current.Name -eq "Command" } | Select-Object -First 1
         $inputBox.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue("Robot, cap on")

@@ -1,11 +1,12 @@
 //! Optional read-only avatar catalogue from a VRCXD server, over its stateless MCP endpoint.
 use crate::{
-    Result, integration,
+    Result,
     speech::{origin, setting},
 };
 use reqwest::{Client, StatusCode, Url, header::ACCEPT, redirect::Policy};
 use serde_json::{Value, json};
 use std::{collections::HashSet, time::Duration};
+use v2osc_core::library::VrcxdAvatar;
 
 const VERSION: &str = "2025-06-18";
 const MAX_BYTES: usize = 2 * 1024 * 1024;
@@ -37,13 +38,6 @@ pub fn display() -> Value {
         Err(e) => json!({"origin":"","problem":e}),
     }
 }
-/// The permission counts only for the server it was given for.
-fn approved(base: &Url) -> bool {
-    integration::profile(None).is_ok_and(|p| {
-        p["settings"]["use_vrcxd"] == true && p["settings"]["vrcxdOrigin"] == name(base).as_str()
-    })
-}
-
 struct Session<'a, F> {
     client: Client,
     url: Url,
@@ -225,13 +219,14 @@ fn avatar(row: &Value) -> Option<Value> {
         "lastWorn": text(&row["lastWornAt"], 40),
     }))
 }
-#[tauri::command]
-pub async fn vrcxd_avatars() -> Result<Value> {
+/// `allowed` is asked before each request, so switching it off ends this at once.
+pub async fn avatars(allowed: impl Fn() -> bool) -> Result<Vec<VrcxdAvatar>> {
     let (base, token) = configured()?.ok_or("VRCXD is not set up")?;
-    let mut session = Session::new(&base, &token, || approved(&base))?;
-    tokio::time::timeout(Duration::from_secs(60), session.avatars())
+    let mut session = Session::new(&base, &token, allowed)?;
+    let mut reply = tokio::time::timeout(Duration::from_secs(60), session.avatars())
         .await
-        .map_err(|_| "VRCXD took too long")?
+        .map_err(|_| "VRCXD took too long")??;
+    serde_json::from_value(reply["avatars"].take()).map_err(|_| UNEXPECTED.into())
 }
 
 #[cfg(test)]
@@ -432,30 +427,22 @@ mod tests {
     }
     #[test]
     fn needs_a_scoped_token_and_the_permission() {
-        // The child has its own environment and profile, as in speech.rs.
+        // The child has its own environment, as in speech.rs. A server that changed is refused by the
+        // engine, which has that test.
         if let Ok(case) = env::var("V2OSC_VRCXD_CHILD") {
-            let on =
-                json!({"use_vrcxd":true,"vrcxdOrigin":env::var("V2OSC_VRCXD_ORIGIN").unwrap()});
-            let settings = match case.as_str() {
-                "off" => json!({"use_vrcxd":false,"vrcxdOrigin":on["vrcxdOrigin"]}),
-                "moved" => json!({"use_vrcxd":true,"vrcxdOrigin":"https://example.com"}),
-                _ => on,
-            };
-            integration::profile(Some(json!({"settings":settings}))).unwrap();
-            let out = tauri::async_runtime::block_on(vrcxd_avatars());
+            let out = tauri::async_runtime::block_on(avatars(|| case != "off"));
             let shown = format!("{} {out:?}", display());
             assert!(!shown.contains("local-test"));
             match case.as_str() {
-                "ok" => assert_eq!(out.unwrap()["avatars"], json!([])),
-                "off" | "moved" => assert!(out.unwrap_err().contains("Permissions")),
+                "ok" => assert_eq!(out.unwrap(), []),
+                "off" => assert!(out.unwrap_err().contains("Permissions")),
                 "full" => assert!(out.unwrap_err().contains("vrcxd_mcp_")),
                 _ => assert!(out.unwrap_err().contains("HTTPS")),
             }
             return;
         }
-        for case in ["ok", "off", "moved", "full", "http"] {
+        for case in ["ok", "off", "full", "http"] {
             let (server, url) = server();
-            let dir = tempfile::tempdir().unwrap();
             let run = || {
                 let status = std::process::Command::new(env::current_exe().unwrap())
                     .args([
@@ -463,8 +450,6 @@ mod tests {
                         "vrcxd::tests::needs_a_scoped_token_and_the_permission",
                     ])
                     .env("V2OSC_VRCXD_CHILD", case)
-                    .env("V2OSC_VRCXD_ORIGIN", name(&url))
-                    .env("LOCALAPPDATA", dir.path())
                     .env(
                         "V2OSC_VRCXD_URL",
                         if case == "http" {

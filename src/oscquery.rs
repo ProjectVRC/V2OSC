@@ -1,0 +1,131 @@
+//! VRChat's own list of values over HTTP, for what its OSC messages didn't say.
+
+use crate::{
+    osc::{Live, Osc, lock},
+    ports,
+};
+use serde_json::Value;
+use std::{io::Read, sync::Arc, time::Duration};
+use v2osc_core::model::Values;
+
+fn collect(node: &Value, map: &mut Values) {
+    if let Some(addr) = node["FULL_PATH"].as_str()
+        && (addr.starts_with("/avatar/") || addr.starts_with("/usercamera/"))
+        && let Some(v) = node["VALUE"].get(0)
+    {
+        map.insert(addr.into(), v.clone());
+    }
+    if let Some(children) = node["CONTENTS"].as_object() {
+        for child in children.values() {
+            collect(child, map)
+        }
+    }
+}
+/// Takes over what VRChat answered, except where an OSC message has said something newer.
+/// `before` is what was known when the question was sent.
+fn merge(now: &mut Live, before: &Live, id: String, map: Values) {
+    if now.generation != before.generation {
+        return;
+    }
+    let other = now.avatar != id;
+    if other {
+        if now.changed_at.is_some_and(|t| t.elapsed().as_secs() < 10) {
+            return;
+        }
+        now.wear(id);
+    }
+    for (k, v) in map {
+        if other || now.values.get(&k) == before.values.get(&k) {
+            now.observed(k, v);
+        }
+    }
+}
+pub fn poll(osc: Arc<Osc>) {
+    std::thread::spawn(move || {
+        let Ok(client) = reqwest::blocking::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(1))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+        else {
+            return;
+        };
+        let mut misses = 0;
+        loop {
+            let before = lock(&osc.live).clone();
+            misses += 1;
+            for port in ports::vrchat() {
+                let Ok(resp) = client.get(format!("http://127.0.0.1:{port}/")).send() else {
+                    continue;
+                };
+                let Ok(tree) = serde_json::from_reader::<_, Value>(resp.take(8000000)) else {
+                    continue;
+                };
+                let mut map = Values::new();
+                collect(&tree, &mut map);
+                let Some(Value::String(id)) = map.remove("/avatar/change") else {
+                    continue;
+                };
+                misses = 0;
+                osc.update(|now| merge(now, &before, id, map));
+                break;
+            }
+            if misses >= 3 {
+                osc.update(|now| {
+                    if !now.avatar.is_empty()
+                        && now.last_packet.is_none_or(|t| t.elapsed().as_secs() > 10)
+                    {
+                        *now = Live {
+                            generation: now.generation + 1,
+                            error: now.error.clone(),
+                            ..Default::default()
+                        };
+                    }
+                });
+            }
+            std::thread::sleep(Duration::from_secs(3));
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn oscquery_tree() {
+        let tree = json!({"CONTENTS":{"avatar":{"CONTENTS":{"change":{"FULL_PATH":"/avatar/change","VALUE":["avtr_abc"]}}},"other":{"FULL_PATH":"/input/Jump","VALUE":[1]}}});
+        let mut map = Values::new();
+        collect(&tree, &mut map);
+        assert_eq!(map.len(), 1);
+        assert_eq!(map["/avatar/change"], "avtr_abc");
+    }
+    #[test]
+    fn an_answer_never_replaces_something_newer() {
+        let values =
+            |on: bool| Values::from([("hat".into(), json!(on)), ("cap".into(), json!(on))]);
+        let mut now = Live::default();
+        merge(&mut now, &Live::default(), "avtr_a".into(), values(false));
+        assert_eq!((now.generation, now.values.len()), (1, 2));
+        let before = now.clone();
+        now.observed("hat".into(), json!(true));
+        merge(
+            &mut now,
+            &before,
+            "avtr_a".into(),
+            Values::from([("hat".into(), json!(false)), ("cap".into(), json!(true))]),
+        );
+        assert_eq!(
+            (&now.values["hat"], &now.values["cap"]),
+            (&json!(true), &json!(true))
+        );
+        // The avatar changed while VRChat was answering, or an instant before it.
+        now.wear("avtr_b".into());
+        merge(&mut now, &before, "avtr_a".into(), values(true));
+        now.changed_at = Some(std::time::Instant::now());
+        let before = now.clone();
+        merge(&mut now, &before, "avtr_a".into(), values(true));
+        assert_eq!((now.avatar.as_str(), now.values.len()), ("avtr_b", 0));
+    }
+}

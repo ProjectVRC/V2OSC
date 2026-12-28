@@ -46,7 +46,10 @@ fn endpoint(speech: bool) -> Result<(Url, bool, String)> {
     });
     Ok((base, worker, setting(&format!("{key}_TOKEN"), "")))
 }
-#[tauri::command]
+/// Whether text-to-speech is set up, or speech-to-text.
+pub fn available(speech: bool) -> bool {
+    endpoint(speech).is_ok()
+}
 pub fn settings() -> Value {
     let display = |tts| {
         endpoint(tts)
@@ -98,12 +101,11 @@ fn wav(pcm: &[u8]) -> Vec<u8> {
     out.extend(pcm);
     out
 }
-#[tauri::command]
-pub async fn transcribe(audio: Vec<i16>) -> Result<String> {
+pub async fn transcribe(audio: &[i16]) -> Result<String> {
     if audio.is_empty() || audio.len() > 128000 {
         return Err("Expected up to 8 seconds of audio".into());
     }
-    let pcm: Vec<u8> = audio.into_iter().flat_map(i16::to_le_bytes).collect();
+    let pcm: Vec<u8> = audio.iter().flat_map(|s| s.to_le_bytes()).collect();
     let (url, worker, token) = endpoint(false)?;
     let req = request(url, token)?;
     let req = if worker {
@@ -127,8 +129,8 @@ pub async fn transcribe(audio: Vec<i16>) -> Result<String> {
         _ => Err("Missing transcript".into()),
     }
 }
-#[tauri::command]
-pub async fn speak(text: String) -> Result<String> {
+/// 24 kHz mono, 16 bits.
+pub async fn speak(text: &str) -> Result<Vec<u8>> {
     if text.is_empty() || text.chars().count() > 360 {
         return Err("Invalid speech length".into());
     }
@@ -142,7 +144,7 @@ pub async fn speak(text: String) -> Result<String> {
     if pcm.is_empty() || pcm.len() % 2 != 0 || pcm.starts_with(b"RIFF") {
         return Err("Expected raw 24 kHz mono PCM".into());
     }
-    Ok(STANDARD.encode(pcm))
+    Ok(pcm)
 }
 #[test]
 fn wav_format() {
@@ -161,8 +163,8 @@ mod tests {
         // never mutate environment variables shared with other tests.
         if env::var_os("V2OSC_MOCK_CHILD").is_some() {
             tauri::async_runtime::block_on(async {
-                assert_eq!(transcribe(vec![1, 2]).await.unwrap(), "hat");
-                assert_eq!(speak("hat".into()).await.unwrap(), "AQI=");
+                assert_eq!(transcribe(&[1, 2]).await.unwrap(), "hat");
+                assert_eq!(speak("hat").await.unwrap(), [1, 2]);
             });
             return;
         }

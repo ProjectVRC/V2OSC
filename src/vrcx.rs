@@ -1,15 +1,17 @@
 //! Finding, checking and reading the VRCX database.
 //!
 //! VRCX may be running and writing, so nothing here creates, changes or checkpoints a file.
-use super::*;
+use crate::{Result, engine::Vrcx};
 use rusqlite::{Connection, Error, ErrorCode, OpenFlags, config::DbConfig};
-use serde_json::{Map, json};
+use serde_json::{Map, Value, json};
 use std::{
     collections::HashSet,
+    fs,
     io::{ErrorKind, Read},
-    path::Path,
+    path::{Path, PathBuf},
     time::Duration,
 };
+use v2osc_core::model::Settings;
 
 const QUERY: &str = "SELECT id,created_at,updated_at,thumbnail_image_url FROM cache_avatar";
 type Rows = Map<String, Value>;
@@ -248,48 +250,29 @@ fn status(settings: &Value, dir: &Path, program: Option<&Path>, wanted: &HashSet
     }
     answer(None, Rows::new(), problem)
 }
-fn picked(path: Option<PathBuf>) -> Result<Value> {
+fn picked(path: Option<PathBuf>) -> Result<Option<String>> {
     let Some(path) = path else {
-        return Ok(Value::Null);
+        return Ok(None);
     };
     check(&path).map_err(|e| format!("That file {} Nothing was changed.", e.text()))?;
-    Ok(json!(path))
+    Ok(Some(path.to_string_lossy().into()))
 }
 
+/// What there is of VRCX. It reads the database only with permission.
+pub fn look(settings: &Settings, wanted: &HashSet<String>) -> Result<Vrcx> {
+    let dir = std::env::var_os("APPDATA").ok_or("No roaming profile")?;
+    let dir = PathBuf::from(dir).join("VRCX");
+    let settings = json!({"use_vrcx": settings.use_vrcx, "vrcx_path": settings.vrcx_path});
+    let found = status(&settings, &dir, program().as_deref(), wanted);
+    serde_json::from_value(found).map_err(|e| e.to_string())
+}
 /// Choosing only returns a file that works; the caller saves it.
-#[tauri::command]
-pub async fn database(
-    app: tauri::State<'_, App>,
-    window: tauri::Window,
-    choose: bool,
-) -> Result<Value> {
-    let wanted = app
-        .catalog
-        .lock()
-        .unwrap()
-        .iter()
-        .map(|a| a.id.clone())
-        .collect();
-    tauri::async_runtime::spawn_blocking(move || {
-        let profile = integration::profile(None).unwrap_or_default();
-        let settings = &profile["settings"];
-        if !choose {
-            let dir = std::env::var_os("APPDATA").ok_or("No roaming profile")?;
-            let dir = PathBuf::from(dir).join("VRCX");
-            return Ok(status(settings, &dir, program().as_deref(), &wanted));
-        }
-        if settings["use_vrcx"] != true {
-            return Err("Allow V2OSC to use VRCX first.".into());
-        }
-        picked(
-            rfd::FileDialog::new()
-                .set_parent(&window)
-                .add_filter("VRCX", &["sqlite3", "db", "sqlite"])
-                .pick_file(),
-        )
-    })
-    .await
-    .map_err(|e| e.to_string())?
+pub fn choose(dialog: rfd::FileDialog) -> Result<Option<String>> {
+    picked(
+        dialog
+            .add_filter("VRCX", &["sqlite3", "db", "sqlite"])
+            .pick_file(),
+    )
 }
 
 #[cfg(test)]
@@ -555,7 +538,7 @@ mod tests {
     fn only_a_working_pick_is_returned() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("mine");
-        assert_eq!(picked(None), Ok(Value::Null));
+        assert_eq!(picked(None), Ok(None));
         fs::write(&path, "text").unwrap();
         assert_eq!(
             picked(Some(path.clone())).unwrap_err(),
@@ -563,7 +546,8 @@ mod tests {
         );
         fs::remove_file(&path).unwrap();
         make(&path, "last");
-        assert_eq!(picked(Some(path.clone())), Ok(json!(path)));
+        let text = path.to_string_lossy().into_owned();
+        assert_eq!(picked(Some(path)), Ok(Some(text)));
     }
 
     #[test]
