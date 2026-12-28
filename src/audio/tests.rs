@@ -504,30 +504,42 @@ fn a_clip_has_the_last_ten_seconds() {
 }
 #[test]
 fn a_command_that_fails_is_reported_and_listening_goes_on() {
+    // The engine has played its sound for it, so the listener adds none.
     let s = setup();
     s.set(|settings| settings.sound_error = true);
     s.answer(vec![done(&CLEAR), done(&CLEAR)]);
     lock(&s.outcomes).push(Err("No matching command".into()));
     s.listen();
     s.say(vec![0; BLOCK]);
-    eventually(|| lock(&s.played).len() == 1);
-    assert_eq!(*lock(&s.errors), ["No matching command"]);
-    // The microphone hears again once the sound is over.
-    eventually(|| {
-        s.say(vec![0; BLOCK]);
-        s.texts().len() == 2
-    });
+    eventually(|| *lock(&s.errors) == ["No matching command"]);
+    s.say(vec![0; BLOCK]);
+    eventually(|| s.texts().len() == 2);
+    settle();
+    assert_eq!(lock(&s.played).len(), 0);
     assert_eq!(s.audio.status().mic, "ok");
+}
+#[test]
+fn a_lost_microphone_is_heard_once() {
+    let s = setup();
+    s.set(|settings| settings.sound_error = true);
+    s.denied.store(true, SeqCst);
+    s.audio.start();
+    eventually(|| lock(&s.played).len() == 1);
+    // It is tried again and again meanwhile.
+    settle();
+    assert_eq!(lock(&s.played).len(), 1);
 }
 #[test]
 fn a_recognizer_that_fails_stops_listening() {
     let s = setup();
+    s.set(|settings| settings.sound_error = true);
     lock(&s.world.vosk).push(Err("Cannot load Vosk model".into()));
     s.listen();
     s.say(vec![0; BLOCK]);
     eventually(|| s.streams() == 0);
     assert_eq!(s.audio.status().mic, "Cannot load Vosk model");
     eventually(|| *lock(&s.errors) == ["Cannot load Vosk model"]);
+    eventually(|| lock(&s.played).len() == 1);
     eventually(|| !s.claim.held());
 }
 #[test]

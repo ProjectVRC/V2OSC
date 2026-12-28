@@ -4,6 +4,7 @@ use super::{Awake, Effect, Engine, Extras, State, act::step, say, worn::Worn};
 use crate::{
     Result,
     audio::{Outcome, Sound},
+    osc::lock,
 };
 use indexmap::IndexSet;
 use serde_json::Value;
@@ -197,7 +198,22 @@ impl State {
             };
         }
     }
+    /// A command that can't be done has one sound, which is played here.
     pub fn interpret(
+        &mut self,
+        text: &str,
+        retry: bool,
+        second: bool,
+        started: Instant,
+    ) -> Result<Outcome> {
+        let result = self.understand(text, retry, second, started);
+        if result.is_err() {
+            let found = lock(&self.osc.live).found();
+            self.chime(if found { Sound::Failed } else { Sound::Error });
+        }
+        result
+    }
+    fn understand(
         &mut self,
         text: &str,
         retry: bool,
@@ -212,6 +228,7 @@ impl State {
             let wake = &self.db.settings.wake;
             let meant = retried_command(&text, wake, &self.candidates(&worn), &known);
             let Some(rest) = meant.filter(|rest| !rest.is_empty()) else {
+                self.chime(Sound::Failed);
                 return Ok(Outcome::Done);
             };
             text = format!("{wake} {rest}");
@@ -264,20 +281,22 @@ impl State {
             return Ok(Outcome::Done);
         }
         if self.db.settings.stay_commands && matches!(cmd, "stay awake" | "stay awake off") {
-            self.db().settings.mode = if cmd == "stay awake" {
-                Mode::Stay
-            } else {
-                Mode::Each
-            };
+            let on = cmd == "stay awake";
+            let was_awake = self.awake.is_some();
+            self.db().settings.mode = if on { Mode::Stay } else { Mode::Each };
             self.listen();
             self.persist();
             self.note(cmd);
+            self.chime(match (on, was_awake) {
+                (true, _) => Sound::Heard,
+                (false, true) => Sound::Asleep,
+                (false, false) => Sound::Done,
+            });
             return Ok(Outcome::Done);
         }
         if retry {
             return Ok(Outcome::Retry);
         }
-        self.chime(Sound::Failed);
         Err("No matching command".into())
     }
 }

@@ -153,6 +153,7 @@ impl State {
         if self.wearing.as_ref().is_some_and(|(_, until)| now > *until) {
             self.wearing = None;
             self.error("Avatar change not confirmed by VRChat");
+            self.chime(Sound::Failed);
             self.dirty = true;
         }
         let osc = self.osc.clone();

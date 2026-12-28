@@ -489,6 +489,7 @@ fn a_switch_is_confirmed_by_vrchat_or_reported() {
     t.wait(200);
     let late = "Avatar change not confirmed by VRChat";
     assert_eq!(t.shows()["notice"], late);
+    assert!(t.ears.said("Failed"));
     t.wait(60000);
     assert_eq!(t.shows()["log"][1]["result"], "Undo", "it is said once");
     t.submit("computer switch back");
@@ -548,6 +549,7 @@ fn you_can_mute_again_as_soon_as_vrchat_has_answered() {
     t.says(MUTE, json!(false));
     t.hears("computer mute").unwrap();
     assert_eq!(t.hears("computer undo").unwrap_err(), WAITING);
+    lock(&t.ears.heard).clear();
     t.says(MUTE, json!(true));
     t.hears("computer undo").unwrap();
     t.says(MUTE, json!(false));
@@ -617,6 +619,7 @@ fn a_command_is_not_called_done_when_vrchat_is_not_there() {
     }
     assert!(t.game_press("panic").starts_with("VRChat wasn't found"));
     assert!(!t.ears.said("Done") && !t.ears.said("say panic"));
+    assert!(t.ears.said("Error") && !t.ears.said("Failed"));
     t.wait(5000);
     assert_ne!(t.last().0, "/chatbox/input", "nothing is announced");
     t.wears(A);
@@ -659,6 +662,34 @@ fn staying_awake_ends_after_the_wait() {
     t.hears("hat off").unwrap();
     assert_eq!(t.value(HAT), true);
 }
+/// Going by "When each sound plays" in the guide.
+#[test]
+fn every_voice_command_has_its_sound() {
+    let t = Test::worn(Fake::default());
+    let sounds = |said: &str| {
+        lock(&t.ears.heard).clear();
+        // Without Whisper there is no second try.
+        let _ = t.heard(said, false, false, t.osc.now());
+        let heard = lock(&t.ears.heard).join(" ");
+        (said.to_owned(), heard)
+    };
+    for (said, wanted) in [
+        ("computer undo", "Failed"),
+        ("computer switch back", "Failed"),
+        ("computer dance", "Failed"),
+        ("computer", ""),
+        ("computer stay awake", "Heard"),
+        ("computer stay awake", "Heard"),
+        ("computer", "Heard"),
+        ("hat on", "Done say hat on"),
+        ("computer stay awake off", "Asleep"),
+        ("computer stay awake off", "Done"),
+        ("computer hat off", "Done say hat off"),
+        ("hat on", ""),
+    ] {
+        assert_eq!(sounds(said), (said.to_owned(), wanted.to_owned()));
+    }
+}
 #[test]
 fn an_unclear_command_is_tried_again_before_it_fails() {
     let t = Test::worn(Fake::default());
@@ -669,7 +700,9 @@ fn an_unclear_command_is_tried_again_before_it_fails() {
     let entry = &t.shows()["log"][0];
     assert_eq!(entry["said"], "computer hat on (second try)");
     assert_eq!(entry["time"], "12:00:00");
+    lock(&t.ears.heard).clear();
     second("I love hats").unwrap();
+    assert!(t.ears.said("Failed"));
     assert_eq!(t.shows()["log"].as_array().unwrap().len(), 1);
     let wrong = t.heard("computer dance", false, false, t.osc.now());
     assert_eq!(wrong, Err("No matching command".into()));

@@ -437,6 +437,7 @@ impl Listener {
         self.host.changed();
         if tell {
             self.host.report(problem);
+            self.chime(Sound::Error, false);
         }
         loop {
             let mut state = lock(&self.state);
@@ -557,8 +558,7 @@ impl Listener {
         }
         let text = self.io.transcribe(audio)?;
         if self.valid(ticket, generation) {
-            self.host
-                .interpret(&text, false, false, self.io.now(), generation)?;
+            self.interpret(&text, false, false, self.io.now(), generation);
         }
         Ok(())
     }
@@ -586,7 +586,7 @@ impl Listener {
         }
     }
     /// Stops until the user or another device starts it again.
-    fn give_up(&self, ticket: u64, problem: &str) {
+    fn give_up(self: &Arc<Self>, ticket: u64, problem: &str) {
         if self.end(ticket, problem) {
             let mut state = lock(&self.state);
             if state.epoch == ticket + 1 {
@@ -594,6 +594,7 @@ impl Listener {
             }
             drop(state);
             self.host.report(problem);
+            self.chime(Sound::Error, false);
         }
     }
     /// Feeds Vosk in order, including silence. Never across avatars.
@@ -714,9 +715,7 @@ impl Listener {
             format!("{wake} [unk]")
         };
         let retry = retryable && self.host.settings().whisper;
-        let outcome = self
-            .host
-            .interpret(&text, retry, false, started, generation)?;
+        let outcome = self.interpret(&text, retry, false, started, generation);
         if outcome != Outcome::Retry || !retry || !valid() {
             return Ok(());
         }
@@ -727,10 +726,27 @@ impl Listener {
             self.io.whisper(audio, &hint(&vocabulary, &text))?
         };
         if valid() && self.host.settings().whisper {
-            self.host
-                .interpret(&second, false, true, started, generation)?;
+            self.interpret(&second, false, true, started, generation);
         }
         Ok(())
+    }
+
+    /// A command that can't be done is shown. The engine has played its sound already.
+    fn interpret(
+        &self,
+        text: &str,
+        retry: bool,
+        second: bool,
+        started: Instant,
+        generation: u64,
+    ) -> Outcome {
+        let result = self
+            .host
+            .interpret(text, retry, second, started, generation);
+        result.unwrap_or_else(|problem| {
+            self.host.report(&problem);
+            Outcome::Done
+        })
     }
 
     /// Plays it, at its volume already, on the chosen speaker.
