@@ -814,7 +814,7 @@ fn slow() -> (Sender<()>, Receiver<()>, impl Fn() + Send + Sync) {
     let on_end = Mutex::new(on_end);
     let run = move || {
         began.send(()).unwrap();
-        lock(&on_end).recv().unwrap();
+        let _ = lock(&on_end).recv();
     };
     (end, on_begin, run)
 }
@@ -1386,13 +1386,8 @@ fn a_menu_is_renamed_by_the_name_it_shows() {
         assert_eq!(refused.name, menu);
         assert_eq!(refused.warning, "This menu cannot be renamed.");
     }
-    assert_eq!(
-        t.rename_menu("avtr_abc", "Head", "Hair")
-            .unwrap()
-            .editor
-            .is_none(),
-        true
-    );
+    let gone = t.rename_menu("avtr_abc", "Head", "Hair").unwrap();
+    assert!(gone.editor.is_none() && gone.warning.contains("can't be read"));
     assert_eq!(lock(&t.world.saves).len(), saves);
 
     // Its own name can be in use by now.
@@ -1467,6 +1462,7 @@ fn vrcx_is_not_missing_before_it_was_looked_for() {
     });
     assert_eq!(t.shows()["vrcxReads"], 0);
     std::thread::scope(|scope| {
+        let finish = finish;
         let reading = scope.spawn(|| t.database());
         began.recv().unwrap();
         let status = scope.spawn(|| t.vrcx_status());
@@ -1524,6 +1520,8 @@ fn a_refused_import_is_not_saved_by_a_change_made_meanwhile() {
         let (go, began) = step_by_step(&t);
         *lock(&t.world.save_error) = Some("disk full".into());
         std::thread::scope(|scope| {
+            // Let go of when an assertion fails, or the other thread would wait for ever.
+            let go = go;
             let result = scope.spawn(|| import(&t));
             began.recv().unwrap();
             // Nothing of it is in use before it is saved.
@@ -1555,6 +1553,7 @@ fn a_change_made_during_an_import_is_kept() {
     let during = |import: &(dyn Fn() + Sync), theme: &str| {
         let (go, began) = step_by_step(&t);
         std::thread::scope(|scope| {
+            let go = go;
             let result = scope.spawn(import);
             began.recv().unwrap();
             t.act(|s| {
