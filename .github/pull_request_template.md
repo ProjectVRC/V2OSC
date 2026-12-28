@@ -2,6 +2,6 @@
 
 ## How you checked it
 
-- [ ] `python -m unittest discover tests` passes in `python\`
-- [ ] `python/CHANGELOG.md` updated
+- [ ] `cargo test --locked` and `node --test tests/*.mjs` pass
+- [ ] "What's new" in `web/guide.js` updated, if users will notice
 - [ ] No personal data, avatar files or real VRChat IDs included

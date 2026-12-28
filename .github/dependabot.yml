@@ -8,10 +8,10 @@ updates:
       actions:
         patterns: ["*"]
 
-  - package-ecosystem: pip
-    directory: /python
+  - package-ecosystem: cargo
+    directory: /
     schedule:
       interval: monthly
     groups:
-      python:
+      rust:
         patterns: ["*"]

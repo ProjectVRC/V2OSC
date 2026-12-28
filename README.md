@@ -3,9 +3,11 @@
 [![CI](https://github.com/ProjectVRC/V2OSC/actions/workflows/ci.yml/badge.svg)](https://github.com/ProjectVRC/V2OSC/actions/workflows/ci.yml)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
-Windows desktop app for VRChat. The Rust/Tauri 2 edition includes the avatar editor, presets, game actions, chatbox, automatic rules and voice controls. The full Python 2.11.0 app, tests and installer are in [python](python/README.md). Run its commands from that directory. Each app has separate settings. Run one at a time because they listen on the same OSC port.
+Windows desktop app for VRChat, built with Rust and Tauri 2. It includes the avatar editor, presets, game actions, chatbox, automatic rules and voice controls. It replaces the Python app, whose last source is in [the repository's history](https://github.com/ProjectVRC/V2OSC/tree/a54f4c9). If you still have that installed, run one at a time because they listen on the same OSC port.
 
-## Run the Rust app
+## Run the app
+
+Install [Git LFS](https://git-lfs.com) before cloning, so the icon and sounds are downloaded with the code. GitHub's "Download ZIP" button doesn't include them.
 
 Install Rust with the MSVC toolchain, Visual Studio C++ build tools, CMake, LLVM with libclang and WebView2. From this folder run `./prepare-offline.ps1` once for local speech, then `cargo run --locked`. The script downloads the Windows x64 Vosk libraries, English Vosk model and Whisper base.en weights and verifies their SHA-256 hashes. The offline installer includes all three. The app embeds the HTML and JavaScript in `web/`. No Python or Node installation is required to run it.
 
@@ -27,7 +29,7 @@ Install Rust with the MSVC toolchain, Visual Studio C++ build tools, CMake, LLVM
 
 ## Import a Python profile
 
-When no Rust profile exists, V2OSC first checks `%LOCALAPPDATA%\V2OSC` for the installed Python app's data. Development builds also check `python\data` and the original root `data` directory. The first recognized profile is copied once.
+When no Rust profile exists, V2OSC first checks `%LOCALAPPDATA%\V2OSC` for the installed Python app's data. Development builds also check the `data` directory here, where the Python app kept its settings when run from source. The first recognized profile is copied once.
 
 For another location or an existing Rust profile, open **Permissions → Import Python settings**, select the data folder containing `settings.json` and the `avatars` directory, then confirm. This replaces the Rust profile and reloads the app. Save outstanding edits first. A copy of the previous profile is kept as `%LOCALAPPDATA%\V2OSC-Rust\before-import-*.json`. To restore it, close V2OSC and copy that backup over `profile.json`.
 
@@ -86,7 +88,7 @@ The Windows migration smoke test runs the release executable with a temporary Py
 
 ## Differences from Python 2.11
 
-The port reuses the original HTML and JavaScript screens. Rust handles native Vosk, REST, persistence, discovery, OSCQuery, packet validation, OSC I/O and VRCX integration. The WebView handles audio capture and playback, command matching, editor state and automation. Continuous local listening uses streaming Vosk and optional CPU inference through whisper.cpp. Continuous REST listening uses a level threshold and eight-second clips. Automatic names use menu context and skip noisy parameters. Undo tracks indirect boolean and integer changes for half a second. Run `python tests/retry_parity.py` with the Python dependencies and Node installed to compare the retry matcher with the original Python cases.
+The port reuses the original HTML and JavaScript screens. Rust handles native Vosk, REST, persistence, discovery, OSCQuery, packet validation, OSC I/O and VRCX integration. The WebView handles audio capture and playback, command matching, editor state and automation. Continuous local listening uses streaming Vosk and optional CPU inference through whisper.cpp. Continuous REST listening uses a level threshold and eight-second clips. Automatic names use menu context and skip noisy parameters. Undo tracks indirect boolean and integer changes for half a second. `tests/retry-cases.json` holds what the Python retry matcher decided, and the JavaScript tests hold this one to it.
 
 ## Contact
 
@@ -94,6 +96,6 @@ Open an [issue](https://github.com/ProjectVRC/V2OSC/issues), or message **projec
 
 ## License
 
-Copyright © 2026 Project. V2OSC is free software under the [GNU General Public License version 3](LICENSE) and comes with no warranty. The speech libraries have their own licenses. See [VOSK-NOTICES.txt](VOSK-NOTICES.txt) and [python/packaging/notices.txt](python/packaging/notices.txt).
+Copyright © 2026 Project. V2OSC is free software under the [GNU General Public License version 3](LICENSE) and comes with no warranty. The speech libraries have their own licenses. See [VOSK-NOTICES.txt](VOSK-NOTICES.txt).
 
 V2OSC is a fan-made tool. It is not affiliated with or endorsed by VRChat Inc.

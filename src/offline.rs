@@ -22,7 +22,7 @@ pub(crate) fn path(var: &str, default: &str) -> PathBuf {
             .unwrap()
             .parent()
             .unwrap()
-            .join(default.strip_prefix("python/").unwrap_or(default));
+            .join(default);
         if installed.exists() || !cfg!(debug_assertions) {
             installed
         } else {
@@ -33,7 +33,7 @@ pub(crate) fn path(var: &str, default: &str) -> PathBuf {
 impl Model {
     fn open() -> Result<Self> {
         let dir = path("V2OSC_RUNTIME", "runtime");
-        let model = path("V2OSC_MODEL", "python/model/vosk-model-en-us-0.22-lgraph");
+        let model = path("V2OSC_MODEL", "model/vosk-model-en-us-0.22-lgraph");
         if !model.is_dir() || !dir.is_absolute() {
             return Err("Set V2OSC_MODEL and V2OSC_RUNTIME for offline speech".into());
         }

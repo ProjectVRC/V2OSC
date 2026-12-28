@@ -2,7 +2,7 @@
 $ErrorActionPreference = 'Stop'
 $cache = Join-Path $PSScriptRoot 'target\speech'
 $runtime = Join-Path $PSScriptRoot 'runtime'
-$models = Join-Path $PSScriptRoot 'python\model'
+$models = Join-Path $PSScriptRoot 'model'
 New-Item -ItemType Directory -Force -Path $cache,$runtime,$models | Out-Null
 
 function Get-VerifiedSpeechArchive([string]$Url, [string]$File, [string]$Digest) {

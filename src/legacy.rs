@@ -260,7 +260,7 @@ pub fn python_profile(choose: bool) -> Result<Option<Value>> {
     }
     if cfg!(debug_assertions) {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        dirs.extend([root.join("python/data"), root.join("data")]);
+        dirs.push(root.join("data"));
     }
     if let Ok(exe) = std::env::current_exe()
         && let Some(root) = exe.parent()
@@ -270,7 +270,7 @@ pub fn python_profile(choose: bool) -> Result<Option<Value>> {
             && target.ends_with("target")
             && let Some(repo) = target.parent()
         {
-            dirs.extend([repo.join("python/data"), repo.join("data")]);
+            dirs.push(repo.join("data"));
         }
     }
     for dir in dirs {

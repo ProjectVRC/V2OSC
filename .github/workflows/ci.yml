@@ -20,15 +20,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-node@v6
         with:
-          python-version: "3.12"
-
-      - name: Check Python syntax
-        run: python -m compileall -q .
+          node-version: "24"
 
       - name: Check JavaScript syntax
-        run: for f in python/ui/*.js; do node --check "$f"; done
+        run: for f in web/*.js; do node --check "$f"; done
 
       - name: No real VRChat IDs committed
         run: |
@@ -40,40 +37,37 @@ jobs:
           fi
 
   test:
-    name: Tests (Python ${{ matrix.python }})
+    name: Tests
     runs-on: windows-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        python: ["3.12", "3.13"]
+    timeout-minutes: 45
     env:
-      PYTHONDONTWRITEBYTECODE: "1"
-    defaults:
-      run:
-        working-directory: python
+      CARGO_TERM_COLOR: always
     steps:
       - uses: actions/checkout@v7
         with:
-          lfs: true
+          lfs: true  # the build embeds the icon and sounds
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-node@v6
         with:
-          python-version: ${{ matrix.python }}
-          cache: pip
-          cache-dependency-path: python/requirements.txt
+          node-version: "24"
 
-      - name: Install requirements
-        run: python -m pip install -r requirements.txt
+      - name: Run JavaScript tests
+        run: node --test (Get-ChildItem tests/*.mjs).FullName
 
-      - name: Cache speech models
+      - name: Cache Rust build
         uses: actions/cache@v6
         with:
-          path: python/model
-          key: models-${{ hashFiles('python/scripts/fetch_models.py') }}
+          path: |
+            ~/.cargo/registry
+            target
+          key: rust-${{ hashFiles('Cargo.lock') }}
 
-      - name: Download speech models
-        run: python scripts/fetch_models.py
+      - name: Check formatting
+        run: cargo fmt --check
 
-      - name: Run tests
-        run: python -m unittest discover -v tests
+      - name: Run Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      # The speech tests need the models from prepare-offline.ps1, so they are skipped here.
+      - name: Run Rust tests
+        run: cargo test --locked
