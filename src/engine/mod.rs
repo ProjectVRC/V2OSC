@@ -429,6 +429,12 @@ impl Engine {
                 engine.act(|s| s.error(e));
             }
         });
+        // You left it listening, so carry on.
+        if engine.look(|s| s.db.settings.listening)
+            && let Some(audio) = engine.audio()
+        {
+            audio.start();
+        }
         engine
     }
     /// Works until the program ends. Without anything to do it sleeps.
@@ -659,7 +665,11 @@ impl Host for Engine {
         self.act(|s| {
             // `Audio` has stopped by itself. This is for a start that was still on its way.
             s.effects.push(Effect::Stop);
-            s.db().settings.listening = false;
+            let settings = &mut s.db().settings;
+            settings.listening = false;
+            settings
+                .other
+                .insert(profile::RIVAL_PAUSED.into(), true.into());
             s.sleep();
             s.rival = rival_message(name, started);
             let text = s.rival.clone();

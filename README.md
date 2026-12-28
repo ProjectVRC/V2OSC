@@ -54,7 +54,7 @@ Install Rust with the MSVC toolchain, Visual Studio C++ build tools, CMake, LLVM
 
 ## Controls and persistence
 
-- The microphone starts paused. Press Resume for continuous listening. Vosk listens locally in quarter-second chunks and detects phrase boundaries. Enable Whisper in Audio to retry unclear commands after a recognized wake word. This keeps up to ten seconds of audio in memory and loads the English model on first use. Set V2OSC_WHISPER_MODEL to override the model file path. Use Audio to select devices, chimes, volume, wake word, and whether the app stays awake between commands. Pause releases the microphone.
+- The microphone is paused the first time. Press Resume for continuous listening. V2OSC remembers Pause or Resume when you close it, and starts that way next time. Vosk listens locally in quarter-second chunks and detects phrase boundaries. Enable Whisper in Audio to retry unclear commands after a recognized wake word. This keeps up to ten seconds of audio in memory and loads the English model on first use. Set V2OSC_WHISPER_MODEL to override the model file path. Use Audio to select devices, chimes, volume, wake word, and whether the app stays awake between commands. Pause releases the microphone.
 - Edit toggles lets you rename controls and menus, add aliases, use the in-game picker, and link additional parameters. Save commits the editor and preset changes together. Presets can capture known current values, include multiple typed changes and apply across avatars. Say “Computer, undo” to restore known previous values.
 - VRChat controls the camera, size, mute, safe mode and optional movement commands. Configure “Computer, say …” shortcuts and announcements in Chatbox. Automatic can run presets on AFK, seated and mute transitions, even while listening is paused.
 - Permissions controls read-only VRCX database access, VRChat thumbnail downloads and optional colour-coded OSC file repairs. Originals are saved in `%LOCALAPPDATA%\V2OSC-Rust\backups`, in a folder for each VRChat account. Switch avatars after a repair so VRChat reloads the edited file.
@@ -71,7 +71,7 @@ For another location or an existing Rust profile, open **Permissions → Import 
 
 The importer reads the wake word, listening mode, devices, sounds, appearance, avatar aliases, control and menu renames, linked parameters, local and shared presets, order, chat, announcements, game groups and automatic actions. Imported automation can run while the microphone is paused. Review the Automatic and Chatbox pages before connecting to VRChat.
 
-Listening starts paused. VRCX reading, colour-menu file changes, remote retries, remote listening and spoken confirmations require fresh opt-in. The local Whisper preference carries over. Remote retries require an explicit selection even when an STT URL is configured. Device names can differ from the ones Python used. Check Audio if the old device is unavailable.
+Listening is paused after an import. VRCX reading, colour-menu file changes, remote retries, remote listening and spoken confirmations require fresh opt-in. The local Whisper preference carries over. Remote retries require an explicit selection even when an STT URL is configured. Device names can differ from the ones Python used. Check Audio if the old device is unavailable.
 
 ## Privacy and network use
 

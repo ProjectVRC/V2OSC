@@ -341,6 +341,8 @@ impl Engine {
         let python = self.look(|s| s.python.clone());
         let mut python = python.ok_or("Choose the Python folder first.")?;
         profile::begin(&mut python, &self.providers);
+        // Saved as paused, so that the next start doesn't open the microphone either.
+        python.settings.listening = false;
         // What you change while it is saved isn't in the new profile, but it is in the copy.
         let copy = Some("before-import-");
         let started_over = |s: &mut State| {
@@ -408,14 +410,15 @@ impl Engine {
         let mut found = Summary::default();
         let mut paused = false;
         let with_file = |db: &Profile| {
-            let (merged, summary) = self.merge(db, &file, mode);
+            let (mut merged, summary) = self.merge(db, &file, mode);
             found = summary;
+            paused = found.changed > 0 && db.settings.listening;
+            // Saved as paused, so that the next start doesn't open the microphone either.
+            merged.settings.listening = false;
+            merged.settings.other.remove(profile::RIVAL_PAUSED);
             Ok((found.changed > 0).then_some(merged))
         };
-        let backup = self.replace(Some("before-setup-import-"), with_file, |s| {
-            paused = s.db.settings.listening;
-            s.pause();
-        })?;
+        let backup = self.replace(Some("before-setup-import-"), with_file, State::pause)?;
         Ok(Applied {
             summary: found,
             backup: backup.flatten(),

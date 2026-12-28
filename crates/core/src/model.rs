@@ -443,7 +443,7 @@ pub struct Settings {
     pub retry_remote: bool,
     #[serde(deserialize_with = "lenient::granted")]
     pub feedback: bool,
-    /// Never kept: the microphone always starts paused.
+    /// Kept, so the next start listens or stays paused as you left it.
     #[serde(deserialize_with = "lenient::flag")]
     pub listening: bool,
     #[serde(deserialize_with = "lenient::granted")]

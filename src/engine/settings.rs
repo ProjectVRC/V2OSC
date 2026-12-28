@@ -1,6 +1,6 @@
 //! Changing a setting, and what else has to happen then.
 
-use super::{Effect, Engine, State};
+use super::{Effect, Engine, State, profile::RIVAL_PAUSED};
 use crate::Result;
 use serde_json::{Value, json};
 use v2osc_core::{model::Settings, text::normalize};
@@ -70,6 +70,8 @@ impl Engine {
         let then = |s: &mut State| {
             if key == "listening" {
                 s.rival.clear();
+                // From here on it is your choice.
+                s.db().settings.other.remove(RIVAL_PAUSED);
             }
             if matches!(key, "mic" | "speaker") {
                 s.notice.clear();

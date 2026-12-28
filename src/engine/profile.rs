@@ -10,11 +10,15 @@ pub fn read(value: Value) -> Option<Profile> {
         .is_object()
         .then(|| serde_json::from_value(value).ok())?
 }
-/// The microphone always starts paused, and what was allowed counts only for the server it was
-/// allowed for.
+/// Marks a pause that another program caused and you didn't ask for.
+pub const RIVAL_PAUSED: &str = "rivalPaused";
+
+/// Listening is as you left it, and what was allowed counts only for the server it was allowed for.
 pub fn begin(profile: &mut Profile, providers: &Providers) {
     let s = &mut profile.settings;
-    s.listening = false;
+    if s.other.remove(RIVAL_PAUSED) == Some(Value::Bool(true)) {
+        s.listening = true;
+    }
     // Early versions saved what the browser called a device, which the lists don't show any more.
     for name in [&mut s.mic, &mut s.speaker] {
         *name = crate::audio::device_name(name).to_owned();
@@ -48,7 +52,9 @@ pub fn first(world: &dyn World, saver: &Saver, providers: &Providers) -> (Profil
         let Some((value, damaged)) = world.find_python()? else {
             return Ok(None);
         };
-        let profile = read(value).ok_or("Invalid import")?;
+        let mut profile = read(value).ok_or("Invalid import")?;
+        // You get to look it over before the microphone opens.
+        profile.settings.listening = false;
         let bytes = serde_json::to_vec(&profile).map_err(|e| e.to_string())?;
         world.save(&bytes)?;
         let mut notice =

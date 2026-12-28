@@ -72,7 +72,7 @@
 {#if devices}
   <PageHeader
     title="Audio"
-    subtitle="Resume enables continuous listening until paused or closed."
+    subtitle="Resume listens until you pause. V2OSC remembers your choice when you close it."
   />
   <div class="card narrow">
     <span class="muted">

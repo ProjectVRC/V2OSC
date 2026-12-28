@@ -1514,6 +1514,7 @@ fn an_import_asks_first_backs_up_and_puts_everything_back_when_saving_fails() {
     let done = t.apply_setup(Merge::Keep).unwrap();
     assert!(done.paused);
     assert_eq!(t.shows()["settings"]["listening"], false);
+    assert_eq!(t.saved()["settings"]["listening"], false);
     assert!(!t.ears.open.load(Ordering::SeqCst));
     assert_eq!(done.backup.unwrap(), "before-setup-import-x.json");
     assert_eq!(t.saved()["menus"]["Tail"], "Back");
@@ -1535,11 +1536,13 @@ fn an_import_asks_first_backs_up_and_puts_everything_back_when_saving_fails() {
 fn an_automatic_import_says_what_was_damaged() {
     let notice = |damaged: &[&str]| {
         let t = Test::start(Fake {
-            python: Some(json!({"settings": {"theme": "forest"}})),
+            python: Some(json!({"settings": {"theme": "forest", "listening": true}})),
             damaged: damaged.iter().map(|d| (*d).into()).collect(),
             ..Default::default()
         });
         assert_eq!(t.shows()["settings"]["theme"], "forest");
+        assert_eq!(t.shows()["settings"]["listening"], false);
+        assert_eq!(t.saved()["settings"]["listening"], false);
         t.shows()["notice"].as_str().unwrap().to_owned()
     };
     let fine = "Imported Python settings. Review permissions and audio before resuming.";
@@ -1577,6 +1580,7 @@ fn python_settings_replace_the_profile_after_a_copy() {
     let s = t.shows();
     assert_eq!(s["settings"]["wake"], "fox");
     assert_eq!(s["settings"]["listening"], false);
+    assert_eq!(t.saved()["settings"]["listening"], false);
     assert_eq!(
         s["settings"]["remote"], false,
         "that was allowed for another server"
@@ -1586,7 +1590,31 @@ fn python_settings_replace_the_profile_after_a_copy() {
 }
 
 #[test]
-fn every_start_is_paused_and_allows_only_the_servers_you_know() {
+fn the_next_start_listens_only_if_you_left_it_listening() {
+    // What V2OSC does when opened again with what it saved.
+    let again = |t: &Test| {
+        let saved = t.saved();
+        let next = Test::start(profile(saved));
+        let listening = next.shows()["settings"]["listening"] == true;
+        assert_eq!(next.ears.open.load(Ordering::SeqCst), listening);
+        listening
+    };
+    let t = Test::start(Fake::default());
+    assert!(!t.ears.open.load(Ordering::SeqCst), "paused at first");
+    t.set_setting("listening", json!(true)).unwrap();
+    assert!(again(&t));
+    t.set_setting("listening", json!(false)).unwrap();
+    assert!(!again(&t));
+
+    // A pause another program caused isn't your choice, also when it was saved.
+    t.set_setting("listening", json!(true)).unwrap();
+    Host::rival(&*t.engine, AGENT, true);
+    t.set_setting("theme", json!("forest")).unwrap();
+    assert_eq!(t.saved()["settings"]["listening"], false);
+    assert!(again(&t));
+}
+#[test]
+fn every_start_allows_only_the_servers_you_know() {
     let settings = |stt: &str| {
         let t = Test::start(profile(json!({"settings": {
             "listening": true, "remote": true, "retryRemote": true, "feedback": true,
@@ -1597,7 +1625,7 @@ fn every_start_is_paused_and_allows_only_the_servers_you_know() {
         s["settings"].clone()
     };
     let same = settings("https://stt.example");
-    assert_eq!(same["listening"], false);
+    assert_eq!(same["listening"], true);
     assert_eq!(
         [&same["remote"], &same["retryRemote"], &same["feedback"]],
         [true; 3]

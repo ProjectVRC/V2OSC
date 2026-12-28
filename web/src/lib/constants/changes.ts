@@ -5,6 +5,7 @@ export const CHANGES: { version: string; lines: string[] }[] = [
     lines: [
       'Whisper Base English now runs locally for second tries. Vosk handles continuous speech boundaries and quiet commands. Remote retries are optional on Audio.',
       'The sounds are as loud as in the Python version again.',
+      'V2OSC remembers Pause or Resume when you close it, so it no longer starts paused every time.',
       'Voice commands play the right sound again: “stay awake” is no longer silent, and a command that can’t be done plays one sound instead of two.',
     ],
   },

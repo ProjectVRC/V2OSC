@@ -41,8 +41,8 @@
       <h1>Before you start</h1>
       <p>This is the Rust edition of V2OSC. It communicates with VRChat through OSC.</p>
       <p>
-        The microphone starts paused. Record uses the displayed transcription service when
-        configured. Check Audio for remote listening, retries and spoken confirmations.
+        The microphone stays paused until you press Resume. Record uses the displayed transcription
+        service when configured. Check Audio for remote listening, retries and spoken confirmations.
       </p>
       <p>
         It's been tested, but AI gets things wrong and there are no guarantees. Use it at your own
