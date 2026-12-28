@@ -56,6 +56,11 @@ fn controls(v: &Value, shared: bool) -> Vec<Value> {
                 item[k] = json!(s)
             }
         }
+        // Marks the original of a control that was then shared, so deleting it from all avatars finds it.
+        if !shared && c["home"] == true {
+            item["home"] = json!(true);
+            item["source"] = json!(c["source"].as_str().unwrap_or(param));
+        }
         controls.push(item);
     }
     controls
@@ -317,6 +322,20 @@ pub fn find() -> Result<Option<(Value, Vec<String>)>> {
         }
     }
     Ok(None)
+}
+#[test]
+fn the_original_of_a_shared_control_is_known_as_one() {
+    let saved = json!([
+        {"param": "VF2_Glow", "name": "Shine", "custom": true, "home": true, "source": "VF1_Glow"},
+        {"param": "Hat", "name": "Cap", "custom": true, "home": true},
+        {"param": "Coat", "name": "Coat", "source": "Coat"}
+    ]);
+    let found = controls(&saved, false);
+    assert_eq!(found[0]["home"], true);
+    assert_eq!(found[0]["source"], "VF1_Glow");
+    assert_eq!(found[1]["source"], "Hat");
+    assert!(found[2].get("home").is_none() && found[2].get("source").is_none());
+    assert!(controls(&saved, true)[0].get("home").is_none());
 }
 #[test]
 fn python_format() {
