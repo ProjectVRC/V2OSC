@@ -223,7 +223,8 @@ describe('Avatars', () => {
 describe('the orders of the Avatars page', () => {
   const list = [
     avatar('avtr_1', 'b', { uploaded: '2024', updated: '2026', author: 'Ann' }),
-    avatar('avtr_2', 'c', { lastWorn: '2025' }),
+    // Midday: a date alone is midnight UTC, which west of London is still the year before.
+    avatar('avtr_2', 'c', { lastWorn: '2025-06-01T12:00:00Z' }),
     avatar('avtr_3', 'a', { uploaded: '2025', updated: '2025', author: 'abe', lastWorn: '2026' }),
   ];
   it.each([
