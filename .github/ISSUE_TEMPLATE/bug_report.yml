@@ -1,0 +1,29 @@
+name: Bug report
+description: Something doesn't work
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Please don't attach your data folder or avatar files. They hold your account and avatar IDs.
+  - type: input
+    id: version
+    attributes:
+      label: V2OSC version
+      description: Shown at the bottom right of the window.
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Include what you said and what the Activity page showed.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+  - type: input
+    id: setup
+    attributes:
+      label: Windows version and microphone

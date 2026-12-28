@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Syntax and private data
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Check Python syntax
+        run: python -m compileall -q .
+
+      - name: Check JavaScript syntax
+        run: for f in ui/*.js; do node --check "$f"; done
+
+      - name: No real VRChat IDs committed
+        run: |
+          found=$(git grep -nIiE '(avtr|usr)_[0-9a-f]{8}-[0-9a-f]{4}-' | grep -viE '(avtr|usr)_00000000-' || true)
+          if [ -n "$found" ]; then
+            echo "$found"
+            echo "::error::Real-looking VRChat IDs found. Use avtr_00000000-... in tests."
+            exit 1
+          fi
+
+  test:
+    name: Tests (Python ${{ matrix.python }})
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13"]
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          lfs: true
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+
+      - name: Install requirements
+        run: python -m pip install -r requirements.txt
+
+      - name: Cache speech models
+        uses: actions/cache@v6
+        with:
+          path: model
+          key: models-${{ hashFiles('scripts/fetch_models.py') }}
+
+      - name: Download speech models
+        run: python scripts/fetch_models.py
+
+      - name: Run tests
+        run: python -m unittest discover -v tests
